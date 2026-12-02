@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { registerHooks } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+const profile = mkdtempSync(join(tmpdir(), 'quiet-helper-test-'))
+mkdirSync(join(profile, '.codex'))
+writeFileSync(join(profile, '.codex', 'auth.json'), JSON.stringify({ access_token: 'fixture-codex' }))
+
+// Use the production main-process code with an isolated Electron profile.
+const loader = registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === 'electron') {
+      return next('data:text/javascript,' + encodeURIComponent(
+        `export const app = { getPath: () => ${JSON.stringify(profile)} };
+        export const safeStorage = { isEncryptionAvailable: () => false };`
+      ), context)
+    }
+    if (specifier === 'os' && context.parentURL?.endsWith('/chatgpt-codex.ts')) {
+      return next('data:text/javascript,' + encodeURIComponent(
+        `export const homedir = () => ${JSON.stringify(profile)};`
+      ), context)
+    }
+    if (specifier.startsWith('@shared/')) {
+      return next(new URL(`../src/shared/${specifier.slice(8)}.ts`, import.meta.url).href, context)
+    }
+    if (context.parentURL?.endsWith('.ts') && specifier.startsWith('.') && !specifier.endsWith('.ts')) {
+      try {
+        return next(`${specifier}.ts`, context)
+      } catch (error) {
+        if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error
+        return next(`${specifier}/index.ts`, context)
+      }
+    }
+    return next(specifier, context)
+  }
+})
+
+const { askService } = await import('../src/main/askService.ts')
+const { InterviewStore, interviewStore } = await import('../src/main/interviewStore.ts')
+const { buildProvider } = await import('../src/main/llm/router.ts')
+const { settingsStore } = await import('../src/main/settingsStore.ts')
+const { secretStore, SECRET_KEYS } = await import('../src/main/secrets.ts')
+const { transcriptBuffer } = await import('../src/main/transcriptBuffer.ts')
+
+const requests = []
+let respondToApi = (_body) => ['Ответ API']
+let completeApiStream = true
+const server = createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  requests.push({ path: req.url, authorization: req.headers.authorization, ...body })
+  if (req.headers.authorization !== 'Bearer fixture-api') {
+    res.writeHead(401, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: { message: 'Invalid key' } }))
+    return
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  for (const content of respondToApi(body)) {
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)
+  }
+  if (completeApiStream) {
+    res.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+    res.write('data: [DONE]\n\n')
+  }
+  res.end()
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+
+after(() => {
+  server.close()
+  server.closeAllConnections()
+  loader.deregister()
+  rmSync(profile, { recursive: true, force: true })
+})
+
+const api = { kind: 'apikey', model: 'test-model', baseUrl: `http://127.0.0.1:${server.address().port}/v1` }
+const codex = { kind: 'oauth-chatgpt', model: 'test-model', source: 'codex-cli' }
+const historyPath = join(profile, 'interviews.json')
+settingsStore.init()
+settingsStore.update({ provider: api, knowledgeBase: { enabled: false } })
+secretStore.init()
+interviewStore.init(historyPath)
+
+test('API check reports missing or rejected keys, successful replies and empty streams', async () => {
+  assert.throws(() => buildProvider(api), /API-ключ/)
+  secretStore.set(SECRET_KEYS.alltokensApiKey, 'bad-key')
+  assert.match((await buildProvider(api).test()).message, /401.*ключ/)
+  secretStore.set(SECRET_KEYS.alltokensApiKey, 'fixture-api')
+  assert.equal((await buildProvider(api).test()).ok, true)
+  respondToApi = () => []
+  assert.deepEqual(await buildProvider(api).test(), {
+    ok: false, message: 'Модель вернула пустой ответ. Проверьте выбранную модель.'
+  })
+})
+
+test('queued follow-ups carry SQL context, persist on disk and survive a provider switch', async (t) => {
+  const question = 'Сравни INNER JOIN и LEFT JOIN в SQL'
+  const followUp = 'Что будет со строками без пары?'
+  const events = []
+  requests.length = 0
+  respondToApi = () => ['Ответ ', 'про SQL']
+  await Promise.all([
+    askService.ask({ prompt: question }, (event) => events.push(event)),
+    askService.ask({ prompt: followUp }, (event) => events.push(event))
+  ])
+  assert.equal(requests[0].path, '/v1/chat/completions')
+  assert.deepEqual(requests[1].messages.slice(-3), [
+    { role: 'user', content: question },
+    { role: 'assistant', content: 'Ответ про SQL' },
+    { role: 'user', content: followUp }
+  ])
+  assert.equal(events.filter(({ type }) => type === 'done').length, 2)
+
+  const reopened = new InterviewStore()
+  reopened.init(historyPath)
+  assert.deepEqual(reopened.history().current.turns.map(({ question }) => question), [question, followUp])
+  interviewStore.init(historyPath)
+
+  const codexRequests = []
+  let endEvent = 'response.completed'
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    assert.equal(url, 'https://chatgpt.com/backend-api/codex/responses')
+    assert.equal(opts.headers.Authorization, 'Bearer fixture-codex')
+    const body = JSON.parse(opts.body)
+    codexRequests.push(body)
+    return new Response(
+      'data: {"type":"response.output_text.delta","delta":"Ответ Codex"}\r\n\r\n' +
+      `data: ${JSON.stringify({ type: endEvent, message: 'Provider error' })}\r\n\r\n`
+    )
+  })
+  settingsStore.update({ provider: codex })
+  assert.equal((await buildProvider(codex).test()).ok, true)
+  assert.ok(codexRequests[0].instructions)
+  await askService.ask({ prompt: 'Покажи пример' }, () => {})
+  assert.deepEqual(codexRequests[1].input.map(({ role }) => role), [
+    'user', 'assistant', 'user', 'assistant', 'user'
+  ])
+  assert.equal(codexRequests[1].input[0].content, question)
+  assert.equal(interviewStore.history().current.turns[2].answer, 'Ответ Codex')
+  endEvent = 'error'
+  const failed = []
+  await askService.ask({ prompt: 'Неудачный запрос' }, (event) => failed.push(event))
+  assert.match(failed.at(-1).message, /Provider error/)
+  assert.equal(interviewStore.history().current.turns.length, 3)
+
+  askService.startInterview()
+  assert.equal(interviewStore.history().archived[0].turns.length, 3)
+  assert.deepEqual(interviewStore.context(), [])
+  settingsStore.update({ provider: api })
+  await askService.ask({ prompt: 'Что такое генератор в Python?' }, () => {})
+  assert.deepEqual(requests.at(-1).messages.map(({ role }) => role), ['system', 'user'])
+})
+
+test('audio and screen prompts are listed by question and canceled turns never enter history', async () => {
+  askService.startInterview()
+  transcriptBuffer.add({ source: 'system', text: 'Что такое индекс в SQL?', isQuestion: true })
+  await askService.ask({ includeTranscript: true }, () => {})
+  assert.match(requests.at(-1).messages.at(-1).content, /Текущий вопрос:\nЧто такое индекс в SQL/)
+
+  respondToApi = ({ max_tokens }) => [max_tokens === 192 ? 'Что такое primary key?' : 'Первичный ключ']
+  await askService.ask({ images: [{ dataUrl: 'data:image/png;base64,fixture' }] }, () => {})
+  assert.deepEqual(interviewStore.history().current.turns.map(({ question }) => question), [
+    'Что такое индекс в SQL?', 'Что такое primary key?'
+  ])
+  assert.equal(requests.at(-1).messages.at(-1).content[1].type, 'image_url')
+  assert.ok(!JSON.stringify(interviewStore.history()).includes('data:image'))
+
+  await askService.ask({ prompt: 'Отменённый вопрос' }, (event) => {
+    if (event.type === 'start') askService.cancel(event.requestId)
+  })
+  assert.equal(interviewStore.history().current.turns.length, 2)
+
+  completeApiStream = false
+  const interrupted = []
+  await askService.ask({ prompt: 'Оборванный ответ' }, (event) => interrupted.push(event))
+  assert.match(interrupted.at(-1).message, /Поток API прервался/)
+  assert.equal(interviewStore.history().current.turns.length, 2)
+})

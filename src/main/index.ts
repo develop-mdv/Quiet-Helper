@@ -7,6 +7,7 @@ import { windows } from './windows'
 import { registerHotkeys, watchHotkeys, unregisterHotkeys } from './hotkeys'
 import { commands } from './commands'
 import { knowledgeStore } from './knowledge/store'
+import { interviewStore } from './interviewStore'
 
 let tray: Tray | null = null
 
@@ -62,6 +63,7 @@ if (!gotLock) {
     settingsStore.init()
     secretStore.init()
     knowledgeStore.init()
+    interviewStore.init(join(app.getPath('userData'), 'interviews.json'))
     configureMediaPermissions()
     registerIpc()
 

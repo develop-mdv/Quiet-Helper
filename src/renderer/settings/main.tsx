@@ -211,14 +211,18 @@ function SettingsApp(): JSX.Element {
   const runTest = async (): Promise<void> => {
     setTesting(true)
     setTest(null)
-    if (provider.kind === 'apikey' && apiKey.trim()) {
-      await window.api.setSecret(SECRET_ALLTOKENS, apiKey.trim())
-      setHasKey(true)
-      setApiKey('')
+    try {
+      if (provider.kind === 'apikey' && apiKey.trim()) {
+        await window.api.setSecret(SECRET_ALLTOKENS, apiKey.trim())
+        setHasKey(true)
+        setApiKey('')
+      }
+      setTest(await window.api.testProvider(settings.provider))
+    } catch {
+      setTest({ ok: false, message: 'Не удалось выполнить проверку подключения.' })
+    } finally {
+      setTesting(false)
     }
-    const res = await window.api.testProvider(settings.provider)
-    setTest(res)
-    setTesting(false)
   }
 
   const saveKb = async (): Promise<void> => {

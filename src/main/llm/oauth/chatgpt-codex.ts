@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { LLMProvider, ProviderTestResult, StreamChatParams } from '../provider'
 import type { ChatMessage } from '@shared/types'
+import type { ResponseInput } from 'openai/resources/responses/responses'
 
 /**
  * ChatGPT через Codex OAuth («Sign in with ChatGPT»).
@@ -95,13 +96,10 @@ export class ChatGptCodexProvider implements LLMProvider {
   private defaultModel: string
 
   constructor(opts: { model: string }) {
-    // Модели Codex для ChatGPT-аккаунта меняются со временем. Актуальный дефолт —
-    // gpt-5.5 (рекомендованная). Устаревшие -codex-имена (напр. gpt-5-codex) бэкенд
-    // отклоняет с HTTP 400, поэтому нормализуем их к поддерживаемой модели.
     this.defaultModel = normalizeCodexModel(opts.model)
   }
 
-  private buildInput(messages: ChatMessage[]): { instructions: string; input: unknown[] } {
+  private buildInput(messages: ChatMessage[]): { instructions: string; input: ResponseInput } {
     // Склеиваем ВСЕ system-сообщения (базовый промпт + контекст базы знаний и т.п.).
     // Иначе второй system-месседж (материалы базы) терялся, и Codex отвечал без источников.
     const system = messages
@@ -109,15 +107,17 @@ export class ChatGptCodexProvider implements LLMProvider {
       .map((m) => m.content)
       .join('\n\n')
     const rest = messages.filter((m) => m.role !== 'system')
-    const input = rest.map((m) => ({
+    const input = rest.map((m): ResponseInput[number] => ({
       type: 'message',
-      role: m.role,
-      content: [
-        { type: m.role === 'assistant' ? 'output_text' : 'input_text', text: m.content },
-        ...(m.images ?? []).map((img) => ({ type: 'input_image', image_url: img.dataUrl }))
-      ]
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.images?.length && m.role === 'user'
+        ? [
+            { type: 'input_text', text: m.content },
+            ...m.images.map((img) => ({ type: 'input_image' as const, image_url: img.dataUrl, detail: 'auto' as const }))
+          ]
+        : m.content
     }))
-    return { instructions: system, input }
+    return { instructions: system.trim() || 'Отвечай кратко и по существу.', input }
   }
 
   async streamChat(params: StreamChatParams): Promise<void> {
@@ -146,7 +146,7 @@ export class ChatGptCodexProvider implements LLMProvider {
       },
       body: JSON.stringify({
         // Нормализуем и модель из настроек: устаревшие имена бэкенд отклонит.
-        model: normalizeCodexModel(params.model) || this.defaultModel,
+        model: normalizeCodexModel(params.model || this.defaultModel),
         instructions,
         input,
         stream: true,
@@ -154,8 +154,11 @@ export class ChatGptCodexProvider implements LLMProvider {
       })
     })
 
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`Codex вернул HTTP ${res.status}. Выполните \`codex login\` и проверьте доступ к модели.`)
+    }
     if (!res.ok || !res.body) {
-      const detail = await res.text().catch(() => '')
+      const detail = res.ok ? '' : await res.text().catch(() => '')
       throw new Error(`Codex backend вернул HTTP ${res.status}. ${detail.slice(0, 200)}`)
     }
 
@@ -166,16 +169,23 @@ export class ChatGptCodexProvider implements LLMProvider {
     if (!isCodexAvailable()) {
       return { ok: false, message: 'Логин Codex не найден (~/.codex/auth.json).' }
     }
+    const signal = AbortSignal.timeout(20_000)
     try {
       let out = ''
       await this.streamChat({
         model: this.defaultModel,
+        signal,
         messages: [{ role: 'user', content: 'Ответь одним словом: ok' }],
         onDelta: (t) => (out += t)
       })
-      return { ok: true, message: `Ответ получен: ${out.trim().slice(0, 40) || '(пусто)'}` }
+      if (!out.trim()) return { ok: false, message: 'Codex вернул пустой ответ. Проверьте выбранную модель.' }
+      return { ok: true, message: `Ответ получен: ${out.trim().slice(0, 40)}` }
     } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err) }
+      return {
+        ok: false,
+        message: signal.aborted ? 'Проверка Codex не завершилась за 20 секунд. Повторите попытку.' :
+          err instanceof Error ? err.message : String(err)
+      }
     }
   }
 }
@@ -188,27 +198,31 @@ async function parseResponsesSse(
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const events = buffer.split('\n\n')
-    buffer = events.pop() ?? ''
-    for (const evt of events) {
-      for (const line of evt.split('\n')) {
-        if (!line.startsWith('data:')) continue
-        const data = line.slice(5).trim()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+      const events = buffer.split(/\r?\n\r?\n/)
+      buffer = done ? '' : events.pop() ?? ''
+      for (const event of events) {
+        const data = event.split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart()).join('\n')
         if (!data || data === '[DONE]') continue
-        try {
-          const json = JSON.parse(data)
-          // Responses API: событие output_text.delta несёт кусок текста.
-          if (json.type === 'response.output_text.delta' && typeof json.delta === 'string') {
-            onDelta(json.delta)
-          }
-        } catch {
-          // игнорируем неполные/служебные строки
+        const json = JSON.parse(data)
+        if (json.type === 'response.completed') return
+        if (json.type === 'response.failed' || json.type === 'response.incomplete' || json.type === 'error') {
+          const detail = json.response?.error?.message ?? json.message ?? json.response?.incomplete_details?.reason
+          throw new Error(typeof detail === 'string' ? `Codex: ${detail.slice(0, 300)}` : 'Codex не завершил ответ.')
+        }
+        if (json.type === 'response.output_text.delta' && typeof json.delta === 'string') {
+          onDelta(json.delta)
         }
       }
+      if (done) throw new Error('Поток Codex прервался до завершения ответа. Повторите запрос.')
     }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
 }

@@ -151,6 +151,44 @@ body {
   color: var(--text);
 }
 
+.icon-btn[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.interview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.interview-toolbar select {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.interview-questions {
+  margin: 0;
+  padding-inline-start: 24px;
+  user-select: text;
+}
+
+.interview-questions li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.interview-questions summary {
+  cursor: pointer;
+  white-space: pre-wrap;
+}
+
 .answer-nav {
   display: flex;
   align-items: center;

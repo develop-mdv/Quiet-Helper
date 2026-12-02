@@ -1,3 +1,5 @@
+import { APIConnectionError } from 'openai'
+
 const MAX_CONCURRENT_API_REQUESTS = 1
 const DEFAULT_MAX_ATTEMPTS = 6
 const MAX_BACKOFF_DELAY_MS = 30_000
@@ -181,7 +183,7 @@ function isRetryableApiError(error: unknown): boolean {
     return status === 408 || status === 409 || status === 425 || status === 429 || status >= 500
   }
   if (!(error instanceof Error)) return false
-  if (error instanceof TypeError) return true
+  if (error instanceof APIConnectionError || error instanceof TypeError) return true
   return /APIConnection|Timeout|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|ENOTFOUND/i.test(
     `${error.name} ${error.message}`
   )

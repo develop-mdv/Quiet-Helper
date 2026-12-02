@@ -17,6 +17,10 @@ export const IPC = {
   onStream: 'llm:stream',
   testProvider: 'llm:test',
 
+  getInterviewHistory: 'interview:history',
+  startInterview: 'interview:start',
+  interviewChanged: 'interview:changed',
+
   // Захват экрана
   captureRegion: 'capture:region',
   captureScreen: 'capture:screen',
@@ -72,4 +76,3 @@ export type OverlayCommand =
   | 'scroll-down'
   | 'prev-answer'
   | 'next-answer'
-  | 'clear'

@@ -164,9 +164,27 @@ export interface TranscriptSegment {
   final: boolean
 }
 
+export interface InterviewTurn {
+  id: string
+  question: string
+  answer: string
+}
+
+export interface Interview {
+  id: string
+  startedAt: number
+  turns: InterviewTurn[]
+}
+
+export interface InterviewHistory {
+  current: Interview
+  archived: Interview[]
+}
+
 /** Событие стрима ответа от LLM. */
 export type StreamEvent =
   | { type: 'start'; requestId: string; title?: string }
+  | { type: 'question'; requestId: string; text: string }
   | { type: 'delta'; requestId: string; text: string }
   | { type: 'done'; requestId: string }
   | { type: 'error'; requestId: string; message: string }

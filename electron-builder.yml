@@ -1,0 +1,23 @@
+appId: com.quiethelper.app
+productName: Quiet Helper
+artifactName: Quiet-Helper-Setup-${version}-${arch}.${ext}
+
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+
+extraResources:
+  - from: resources/tray.png
+    to: tray.png
+
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+
+nsis:
+  oneClick: true
+  perMachine: false

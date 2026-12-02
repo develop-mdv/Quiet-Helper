@@ -15,16 +15,14 @@ export class OpenAiCompatProvider implements LLMProvider {
 
   constructor(opts: { baseUrl: string; apiKey: string; model: string; name?: string }) {
     this.name = opts.name ?? 'AllTokens'
-    this.defaultModel = opts.model
+    this.defaultModel = opts.model.trim()
     this.client = new OpenAI({
       apiKey: opts.apiKey,
       baseURL: opts.baseUrl,
       // Retries are coordinated process-wide so all API-key consumers share
       // the same concurrency limit and Retry-After pause.
       maxRetries: 0,
-      // openai SDK по умолчанию запрещает работу вне браузера-безопасного контекста;
-      // мы в main-процессе Electron (Node), поэтому всё ок.
-      dangerouslyAllowBrowser: false
+      timeout: 60_000
     })
   }
 
@@ -34,7 +32,7 @@ export class OpenAiCompatProvider implements LLMProvider {
       async () => {
         const stream = await this.client.chat.completions.create(
           {
-            model: params.model || this.defaultModel,
+            model: params.model.trim() || this.defaultModel,
             messages: toOpenAiMessages(params.messages) as never,
             // Без явного лимита AllTokens может зарезервировать слишком большую
             // потенциальную стоимость и вернуть 429 даже для короткого ответа.
@@ -44,12 +42,18 @@ export class OpenAiCompatProvider implements LLMProvider {
           { signal: params.signal }
         )
 
+        let finished = false
         for await (const chunk of stream) {
-          const delta = chunk.choices?.[0]?.delta?.content
+          const choice = chunk.choices?.[0]
+          if (choice?.finish_reason) finished = true
+          const delta = choice?.delta?.content
           if (delta) {
             emitted = true
             params.onDelta(delta)
           }
+        }
+        if (!finished && !params.signal?.aborted) {
+          throw new OpenAI.APIConnectionError({ message: 'Поток API прервался до конца ответа.' })
         }
       },
       { signal: params.signal, retryIf: () => !emitted }
@@ -57,29 +61,48 @@ export class OpenAiCompatProvider implements LLMProvider {
   }
 
   async test(): Promise<ProviderTestResult> {
+    const signal = AbortSignal.timeout(20_000)
     try {
       let received = ''
       await this.streamChat({
         model: this.defaultModel,
-        maxTokens: 16,
+        maxTokens: 128,
+        signal,
         messages: [{ role: 'user', content: 'Ответь одним словом: ok' }],
         onDelta: (t) => {
           received += t
         }
       })
-      return { ok: true, message: `Ответ получен: ${received.trim().slice(0, 40) || '(пусто)'}` }
+      if (!received.trim()) return { ok: false, message: 'Модель вернула пустой ответ. Проверьте выбранную модель.' }
+      return { ok: true, message: `Ответ получен: ${received.trim().slice(0, 40)}` }
     } catch (err) {
-      return { ok: false, message: describeError(err) }
+      return {
+        ok: false,
+        message: signal.aborted ? 'Проверка API не завершилась за 20 секунд. Повторите попытку.' : describeError(err)
+      }
     }
   }
 }
 
 export function describeError(err: unknown): string {
-  if (apiErrorStatus(err) === 429) {
-    return 'API временно занят (HTTP 429): автоматические повторы не помогли. Подождите немного и повторите запрос.'
+  switch (apiErrorStatus(err)) {
+    case 401:
+      return 'HTTP 401. Проверьте API-ключ в настройках подключения.'
+    case 402:
+      return 'HTTP 402. На балансе API-провайдера недостаточно средств.'
+    case 403:
+      return 'HTTP 403. У API-ключа нет доступа к выбранной модели или эндпоинту.'
+    case 404:
+      return 'HTTP 404. Проверьте модель и адрес API в настройках.'
+    case 429:
+      return 'HTTP 429. API ограничил частоту запросов. Подождите немного и повторите запрос.'
+  }
+  if (err instanceof OpenAI.APIConnectionTimeoutError) return 'API не ответил вовремя. Повторите запрос.'
+  if (err instanceof OpenAI.APIConnectionError) {
+    return err.cause ? 'Связь с API прервалась. Проверьте сеть и адрес API.' : err.message
   }
   if (err instanceof OpenAI.APIError) {
-    return `HTTP ${err.status ?? '?'}: ${err.message}`
+    return `Ошибка API: ${err.message.slice(0, 500)}`
   }
   if (err instanceof Error) return err.message
   return String(err)

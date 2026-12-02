@@ -4,7 +4,9 @@ import { settingsStore } from './settingsStore'
 import { buildProvider } from './llm/router'
 import { transcriptBuffer } from './transcriptBuffer'
 import { describeError } from './llm/alltokens'
-import { buildKnowledgeContext, knowledgeNeedsQuery } from './knowledge/retrieve'
+import { buildKnowledgeContext } from './knowledge/retrieve'
+import { interviewStore } from './interviewStore'
+import type { LLMProvider } from './llm/provider'
 
 /** Инструкция модели, как использовать материалы базы знаний. */
 const KB_INSTRUCTION =
@@ -14,119 +16,121 @@ const KB_INSTRUCTION =
 
 type Emit = (event: StreamEvent) => void
 
-/** Короткая подпись вопроса для истории ответов в оверлее. */
-function labelFor(opts: AskOptions): string {
-  if (opts.prompt?.trim()) return opts.prompt.trim().replace(/\s+/g, ' ').slice(0, 80)
-  if (opts.images && opts.images.length > 0) return '📷 Экран'
-  if (opts.includeTranscript) return '💬 Из разговора'
-  return 'Вопрос'
-}
-
 /** Фиксированная инструкция по формату, добавляется к системному промпту всегда. */
 const FORMAT_GUIDE =
   'Формат ответа: Markdown. Всю математику оформляй в LaTeX внутри $ … $ (в строке) или ' +
   '$$ … $$ (отдельным блоком) — НЕ используй \\[ \\] и \\( \\). Итоговый ответ выделяй, ' +
-  'например $\\boxed{…}$. Код — в ограждённых блоках с указанием языка. Отвечай по существу.'
+  'например $\\boxed{…}$. Код — в ограждённых блоках с указанием языка. Отвечай по существу. ' +
+  'Используй предыдущие вопросы и ответы этого собеседования, чтобы понимать уточнения и ссылки. ' +
+  'Отвечай на последний вопрос. При явной смене темы следуй новой теме.'
 
 /** Управляет запросами к LLM: сборка сообщений, стриминг, отмена. */
 class AskService {
   private active = new Map<string, AbortController>()
+  private queue: Promise<void> = Promise.resolve()
 
   async ask(opts: AskOptions, emit: Emit): Promise<string> {
     const requestId = randomUUID()
+    const interviewId = interviewStore.currentId
     const settings = settingsStore.get()
-
-    const messages: ChatMessage[] = [
-      { role: 'system', content: `${settings.behavior.systemPrompt}\n\n${FORMAT_GUIDE}` }
-    ]
-
-    let userText = opts.prompt?.trim() ?? ''
-
-    if (opts.includeTranscript) {
-      const ctx = transcriptBuffer.recentText()
-      if (ctx) {
-        userText =
-          `Недавний разговор:\n${ctx}\n\n` +
-          (userText || 'Ответь на последний вопрос собеседника, обращённый ко мне.')
-      }
-    }
-
-    if (!userText && (!opts.images || opts.images.length === 0)) {
-      userText = 'Помоги с тем, что на экране.'
-    }
-    if (opts.images && opts.images.length > 0 && !userText) {
-      userText = 'На изображении — вопрос или задача. Реши/ответь кратко и по делу.'
-    }
-
-    // База знаний: ищем релевантные материалы и добавляем их как контекст.
-    if (settings.knowledgeBase.enabled) {
-      let query = [opts.prompt, opts.includeTranscript ? transcriptBuffer.recentText() : '']
-        .filter(Boolean)
-        .join('\n')
-      // Вопрос только с картинки + большая база: извлекаем формулировку вопроса
-      // с изображения отдельным vision-запросом, чтобы было по чему искать.
-      if (!query.trim() && opts.images && opts.images.length > 0 && knowledgeNeedsQuery()) {
-        try {
-          query = await this.extractQueryFromImage(opts.images)
-        } catch (err) {
-          console.error('[kb] не удалось извлечь вопрос с картинки:', err)
-        }
-      }
-      const kb = await buildKnowledgeContext(query || userText)
-      if (kb) {
-        messages.push({ role: 'system', content: `${KB_INSTRUCTION}\n\n${kb.text}` })
-      }
-    }
-
-    messages.push({ role: 'user', content: userText, images: opts.images })
-
+    const images = opts.images ?? []
+    const transcript = opts.includeTranscript ? transcriptBuffer.recentText() : ''
+    const question =
+      opts.prompt?.trim() || (opts.includeTranscript ? transcriptBuffer.lastQuestion()?.text : '')
+    const initialQuestion = question || (images.length ? 'Вопрос с экрана' : '')
     const controller = new AbortController()
+    const { signal } = controller
     this.active.set(requestId, controller)
-    emit({ type: 'start', requestId, title: labelFor(opts) })
+    emit({ type: 'start', requestId, title: initialQuestion })
 
-    let full = ''
-    try {
-      const provider = buildProvider(settings.provider)
-      await provider.streamChat({
-        model: settings.provider.model,
-        maxTokens: 1600,
-        messages,
-        signal: controller.signal,
-        onDelta: (t) => {
-          full += t
-          emit({ type: 'delta', requestId, text: t })
+    const task = this.queue.then(async () => {
+      try {
+        signal.throwIfAborted()
+        if (!initialQuestion) throw new Error('В разговоре пока нет вопроса. Включите слушание или введите вопрос.')
+        const provider = buildProvider(settings.provider)
+        const messages: ChatMessage[] = [
+          { role: 'system', content: `${settings.behavior.systemPrompt}\n\n${FORMAT_GUIDE}` }
+        ]
+        let extractedQuestion = ''
+        if (!question && images.length > 0) {
+          extractedQuestion = await this.extractQuestionFromImage(
+            provider,
+            settings.provider.model,
+            images,
+            AbortSignal.any([signal, AbortSignal.timeout(8_000)])
+          ).catch(() => '')
+          signal.throwIfAborted()
         }
-      })
-      emit({ type: 'done', requestId })
-    } catch (err) {
-      if (controller.signal.aborted) {
+        const savedQuestion = extractedQuestion || initialQuestion
+        if (extractedQuestion) emit({ type: 'question', requestId, text: extractedQuestion })
+
+        if (settings.knowledgeBase.enabled) {
+          const query = [question || extractedQuestion, transcript].filter(Boolean).join('\n')
+          const kb = await buildKnowledgeContext(query)
+          signal.throwIfAborted()
+          if (kb) messages.push({ role: 'system', content: `${KB_INSTRUCTION}\n\n${kb.text}` })
+        }
+
+        const currentQuestion = question || extractedQuestion ||
+          'На изображении — вопрос или задача. Реши/ответь кратко и по делу.'
+        const userText = transcript
+          ? `Недавний разговор:\n${transcript}\n\nТекущий вопрос:\n${currentQuestion}`
+          : currentQuestion
+        messages.push(...interviewStore.context(), { role: 'user', content: userText, images })
+
+        let answer = ''
+        await provider.streamChat({
+          model: settings.provider.model,
+          maxTokens: 1600,
+          messages,
+          signal,
+          onDelta: (text) => {
+            if (signal.aborted) return
+            answer += text
+            emit({ type: 'delta', requestId, text })
+          }
+        })
+        if (!signal.aborted) {
+          if (!answer.trim()) throw new Error('Провайдер вернул пустой ответ. Повторите запрос или выберите другую модель.')
+          interviewStore.append(interviewId, { id: requestId, question: savedQuestion, answer })
+        }
         emit({ type: 'done', requestId })
-      } else {
-        emit({ type: 'error', requestId, message: describeError(err) })
+      } catch (error) {
+        if (signal.aborted) emit({ type: 'done', requestId })
+        else emit({ type: 'error', requestId, message: describeError(error) })
+      } finally {
+        this.active.delete(requestId)
       }
-    } finally {
-      this.active.delete(requestId)
-    }
+    })
+    this.queue = task.catch((error) => console.error('[interview] request failed:', error))
+    await task
     return requestId
   }
 
-  /** Быстрый vision-запрос: извлекает формулировку вопроса с картинки для поиска в базе. */
-  private async extractQueryFromImage(images: ChatImage[]): Promise<string> {
-    const settings = settingsStore.get()
-    const provider = buildProvider(settings.provider)
+  startInterview(): void {
+    interviewStore.start()
+    this.cancelAll()
+    this.queue = Promise.resolve()
+    transcriptBuffer.clear()
+  }
+
+  private async extractQuestionFromImage(
+    provider: LLMProvider, model: string, images: ChatImage[], signal: AbortSignal
+  ): Promise<string> {
     let out = ''
     await provider.streamChat({
-      model: settings.provider.model,
+      model,
       maxTokens: 192,
+      signal,
       messages: [
         {
           role: 'system',
-          content: 'Ты извлекаешь текст вопроса/задачи с изображения для поиска по базе знаний.'
+          content: 'Ты извлекаешь формулировку вопроса или задачи с изображения.'
         },
         {
           role: 'user',
           content:
-            'Верни ТОЛЬКО формулировку вопроса и ключевые термины с изображения одной строкой, ' +
+            'Верни ТОЛЬКО формулировку вопроса с изображения, сохранив язык и термины, ' +
             'без решения и пояснений.',
           images
         }

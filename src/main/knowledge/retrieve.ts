@@ -14,17 +14,6 @@ export interface KnowledgeContext {
   sources: string[]
 }
 
-/**
- * Нужен ли текстовый запрос для поиска. true, если база включена, непуста и
- * достаточно большая (маленькую подаём целиком и без запроса). Используется, чтобы
- * решать, стоит ли извлекать вопрос из картинки перед поиском.
- */
-export function knowledgeNeedsQuery(): boolean {
-  const kb = settingsStore.get().knowledgeBase
-  if (!kb.enabled || knowledgeStore.isEmpty()) return false
-  return knowledgeStore.totalChars() > INCLUDE_ALL_UNDER
-}
-
 interface SimpleChunk {
   docTitle: string
   text: string

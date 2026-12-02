@@ -43,10 +43,6 @@ class KnowledgeStore {
     return this.index.map((m) => ({ ...m }))
   }
 
-  totalChars(): number {
-    return this.index.reduce((n, m) => n + m.chars, 0)
-  }
-
   addText(title: string, text: string, source: 'text' | 'file' = 'text'): KnowledgeDocMeta {
     const clean = text.trim()
     if (!clean) throw new Error('Пустой текст — нечего добавлять.')
