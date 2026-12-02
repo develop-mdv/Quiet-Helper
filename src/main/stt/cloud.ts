@@ -9,12 +9,12 @@ import { apiErrorFromResponse, runApiRequest } from '../apiRequest'
  * input_audio в chat/completions и просим расшифровать дословно.
  */
 export async function transcribeCloud(wavBase64: string, language: string): Promise<string> {
-  const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)
+  const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
   if (!apiKey) {
     throw new Error('Для облачной транскрибации нужен API-ключ AllTokens (задайте в настройках).')
   }
   const provider = settingsStore.get().provider
-  const baseUrl = provider.kind === 'apikey' ? provider.baseUrl : DEFAULT_ALLTOKENS_BASE_URL
+  const baseUrl = provider.kind === 'apikey' ? provider.baseUrl.trim().replace(/\/+$/, '') : DEFAULT_ALLTOKENS_BASE_URL
   // Ответы могут идти через Claude/Grok или OAuth, но они не обязаны принимать
   // input_audio. Для STT всегда используем проверенную мультимодальную Gemini.
   const model = DEFAULT_MODEL

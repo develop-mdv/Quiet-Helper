@@ -3,6 +3,7 @@ import { IPC, type OverlayCommand } from '@shared/ipc'
 import type {
   AskOptions,
   AudioSourceKind,
+  InterviewHistory,
   KnowledgeDocMeta,
   ProviderConfig,
   Rect,
@@ -31,6 +32,10 @@ const api = {
   onStream: (cb: (e: StreamEvent) => void): (() => void) => subscribe(IPC.onStream, cb),
   testProvider: (config: ProviderConfig): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke(IPC.testProvider, config),
+
+  getInterviewHistory: (): Promise<InterviewHistory> => ipcRenderer.invoke(IPC.getInterviewHistory),
+  startInterview: (): Promise<void> => ipcRenderer.invoke(IPC.startInterview),
+  onInterviewChanged: (cb: () => void): (() => void) => subscribe(IPC.interviewChanged, cb),
 
   // Захват
   captureScreen: (): Promise<string> => ipcRenderer.invoke(IPC.captureScreen),

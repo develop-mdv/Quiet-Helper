@@ -12,6 +12,7 @@ import { transcribe } from './stt'
 import { isQuestion } from './questionDetector'
 import { isAnswerableQuestion } from './questionClassifier'
 import { knowledgeStore } from './knowledge/store'
+import { interviewStore } from './interviewStore'
 import type {
   AskOptions,
   ProviderConfig,
@@ -56,10 +57,16 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.testProvider, async (_e, config: ProviderConfig) => {
     try {
       const provider = buildProvider(config)
-      return provider.test()
+    return await provider.test()
     } catch (err) {
       return { ok: false, message: err instanceof Error ? err.message : String(err) }
     }
+  })
+
+  ipcMain.handle(IPC.getInterviewHistory, () => interviewStore.history())
+  ipcMain.handle(IPC.startInterview, () => {
+    askService.startInterview()
+    windows.sendToOverlay(IPC.interviewChanged, undefined)
   })
 
   // ---- Захват экрана ----
@@ -111,9 +118,9 @@ export function registerIpc(): void {
     } satisfies StreamEvent)
   }
 
-  const answerTranscript = async (seg: TranscriptSegment): Promise<void> => {
+  const answerTranscript = async (seg: TranscriptSegment, interviewId: string): Promise<void> => {
     const behavior = settingsStore.get().behavior
-    if (!behavior.autoAnswerQuestions) return
+    if (interviewId !== interviewStore.currentId || !behavior.autoAnswerQuestions) return
 
     // Опциональный LLM-фильтр: точно ли это вопрос ко мне.
     if (behavior.classifyQuestions) {
@@ -124,14 +131,16 @@ export function registerIpc(): void {
         // Классификатор недоступен — не теряем вопрос, отвечаем.
       }
     }
+    if (interviewId !== interviewStore.currentId) return
     windows.showOverlay()
     const emit = (ev: StreamEvent): void => windows.sendToOverlay(IPC.onStream, ev)
     await askService.ask({ prompt: seg.text, includeTranscript: true }, emit)
   }
 
-  const processAudioSegment = async (payload: AudioPayload): Promise<void> => {
+  const processAudioSegment = async (payload: AudioPayload, interviewId: string): Promise<void> => {
+    if (interviewId !== interviewStore.currentId) return
     const text = await transcribe(payload.wav)
-    if (!text) return
+    if (!text || interviewId !== interviewStore.currentId) return
     const seg: TranscriptSegment = {
       id: randomUUID(),
       source: payload.source,
@@ -145,16 +154,19 @@ export function registerIpc(): void {
 
     if (seg.isQuestion && settingsStore.get().behavior.autoAnswerQuestions) {
       // Ответы идут строго по одному. Ошибка одной задачи не ломает очередь.
-      answerQueue = answerQueue.then(() => answerTranscript(seg)).catch(emitAudioError)
+      answerQueue = answerQueue.then(() => answerTranscript(seg, interviewId)).catch(emitAudioError)
     }
   }
 
   ipcMain.on(IPC.audioSegment, (_e, payload: AudioPayload) => {
     // VAD микрофона и системного звука может завершить два сегмента одновременно.
     // Последовательная очередь сохраняет порядок и не создаёт всплеск API-вызовов.
+    const interviewId = interviewStore.currentId
     transcriptionQueue = transcriptionQueue
-      .then(() => processAudioSegment(payload))
-      .catch(emitAudioError)
+      .then(() => processAudioSegment(payload, interviewId))
+      .catch((error) => {
+        if (interviewId === interviewStore.currentId) emitAudioError(error)
+      })
   })
 
   ipcMain.on(IPC.listeningState, (_e, listening: boolean) => {

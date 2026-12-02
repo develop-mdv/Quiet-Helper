@@ -12,14 +12,14 @@ export class ProviderNotConfiguredError extends Error {}
 export function buildProvider(config: ProviderConfig): LLMProvider {
   switch (config.kind) {
     case 'apikey': {
-      const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)
+      const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
       if (!apiKey) {
         throw new ProviderNotConfiguredError(
           'Не задан API-ключ. Откройте настройки и введите ключ AllTokens.'
         )
       }
       return new OpenAiCompatProvider({
-        baseUrl: config.baseUrl,
+        baseUrl: config.baseUrl.trim(),
         apiKey,
         model: config.model
       })

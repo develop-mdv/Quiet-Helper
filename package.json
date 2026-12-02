@@ -1,6 +1,6 @@
 {
   "name": "quiet-helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Приватный десктоп-ассистент со стелс-оверлеем: отвечает на вопросы с экрана и из разговора, невидим при шаринге экрана.",
   "main": "./out/main/index.js",
   "author": "",
@@ -16,8 +16,9 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-transform-types --test tests/*.test.mjs",
     "package": "electron-vite build && electron-builder --dir",
-    "dist": "electron-vite build && electron-builder"
+    "dist": "electron-vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "highlight.js": "^11.10.0",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { StreamEvent, TranscriptSegment } from '@shared/types'
+import type { StreamEvent, TranscriptSegment, InterviewTurn } from '@shared/types'
 import { Markdown } from './Markdown'
+import { InterviewHistory } from './InterviewHistory'
 import { AudioPipeline, type AudioSource } from './audio'
 
 interface AnswerEntry {
@@ -18,6 +19,8 @@ interface HistoryState {
 }
 type HistoryAction =
   | { t: 'start'; id: string; title: string }
+  | { t: 'question'; id: string; text: string }
+  | { t: 'restore'; turns: InterviewTurn[] }
   | { t: 'delta'; id: string; text: string }
   | { t: 'done'; id: string }
   | { t: 'error'; id: string; message: string }
@@ -34,6 +37,25 @@ function historyReducer(s: HistoryState, a: HistoryAction): HistoryState {
   switch (a.t) {
     case 'start':
       return pushEntry(s, { id: a.id, title: a.title, text: '', status: 'streaming' })
+    case 'question':
+      return {
+        ...s,
+        entries: s.entries.map((entry) => entry.id === a.id ? { ...entry, title: a.text } : entry)
+      }
+    case 'restore': {
+      const liveIds = new Set(s.entries.map(({ id }) => id))
+      const restored = a.turns
+        .filter(({ id }) => !liveIds.has(id))
+        .map(({ id, question, answer }): AnswerEntry => ({
+          id, title: question, text: answer, status: 'done'
+        }))
+      const entries = [...restored, ...s.entries]
+      return {
+        ...s,
+        entries,
+        current: s.following ? Math.max(0, entries.length - 1) : s.current + restored.length
+      }
+    }
     case 'delta':
       return {
         ...s,
@@ -85,6 +107,7 @@ export function OverlayApp(): JSX.Element {
   const [input, setInput] = useState('')
   const [kbEnabled, setKbEnabled] = useState(false)
   const [kbCount, setKbCount] = useState(0)
+  const [showHistory, setShowHistory] = useState(false)
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const followAnswer = useRef(true)
@@ -101,8 +124,8 @@ export function OverlayApp(): JSX.Element {
 
   useEffect(() => {
     const el = scrollRef.current
-    if (el && followAnswer.current) el.scrollTop = el.scrollHeight
-  }, [cur?.text, cur?.id])
+    if (el && !showHistory && followAnswer.current) el.scrollTop = el.scrollHeight
+  }, [cur?.text, cur?.id, showHistory])
 
   const updateScrollFollowing = useCallback(() => {
     const el = scrollRef.current
@@ -122,6 +145,7 @@ export function OverlayApp(): JSX.Element {
 
   const handleStream = useCallback((e: StreamEvent) => {
     if (e.type === 'start') dispatch({ t: 'start', id: e.requestId, title: e.title ?? 'Вопрос' })
+    else if (e.type === 'question') dispatch({ t: 'question', id: e.requestId, text: e.text })
     else if (e.type === 'delta') dispatch({ t: 'delta', id: e.requestId, text: e.text })
     else if (e.type === 'done') dispatch({ t: 'done', id: e.requestId })
     else if (e.type === 'error') dispatch({ t: 'error', id: e.requestId, message: e.message })
@@ -157,6 +181,16 @@ export function OverlayApp(): JSX.Element {
   // Подписки на IPC.
   useEffect(() => {
     const offStream = window.api.onStream(handleStream)
+    let restore = true
+    const offInterview = window.api.onInterviewChanged(() => {
+      restore = false
+      dispatch({ t: 'clear' })
+      setTranscript([])
+    })
+    void window.api.getInterviewHistory().then(
+      ({ current }) => { if (restore) dispatch({ t: 'restore', turns: current.turns }) },
+      () => undefined
+    )
     const offTranscript = window.api.onTranscript((seg) =>
       setTranscript((prev) => [...prev.slice(-40), seg])
     )
@@ -167,16 +201,15 @@ export function OverlayApp(): JSX.Element {
     const offSettings = window.api.onSettingsChanged((s) => setKbEnabled(s.knowledgeBase.enabled))
     const offCmd = window.api.onCommand((cmd) => {
       if (cmd === 'toggle-listening') toggleListening()
-      else if (cmd === 'clear') {
-        dispatch({ t: 'clear' })
-        setTranscript([])
-      } else if (cmd === 'prev-answer') dispatch({ t: 'prev' })
+      else if (cmd === 'prev-answer') dispatch({ t: 'prev' })
       else if (cmd === 'next-answer') dispatch({ t: 'next' })
       else if (cmd === 'scroll-up') scrollAnswer(-1)
       else if (cmd === 'scroll-down') scrollAnswer(1)
     })
     return () => {
+      restore = false
       offStream()
+      offInterview()
       offTranscript()
       offClick()
       offKb()
@@ -265,6 +298,17 @@ export function OverlayApp(): JSX.Element {
               📚
             </button>
           )}
+          <button
+            className="icon-btn"
+            title="История собеседований"
+            aria-pressed={showHistory}
+            onClick={() => {
+              if (!showHistory && scrollRef.current) scrollRef.current.scrollTop = 0
+              setShowHistory(!showHistory)
+            }}
+          >
+            История
+          </button>
           <button className="icon-btn" title="Настройки" onClick={() => window.api.openSettings()}>
             ⚙
           </button>
@@ -273,7 +317,7 @@ export function OverlayApp(): JSX.Element {
           </button>
         </div>
 
-        {total > 0 && (
+        {!showHistory && total > 0 && (
           <div className="answer-nav">
             <button
               className="icon-btn"
@@ -302,29 +346,37 @@ export function OverlayApp(): JSX.Element {
           </div>
         )}
 
-        <div className="overlay-body-scroll" ref={scrollRef} onScroll={updateScrollFollowing}>
-          {cur?.error && <div className="error-banner">{cur.error}</div>}
-          {cur && !cur.error && cur.text && <Markdown text={cur.text} />}
-          {cur && !cur.error && !cur.text && cur.status === 'streaming' && (
-            <div className="placeholder">Думаю…</div>
-          )}
-          {total === 0 && (
-            <div className="placeholder">
-              <p>Готов помочь. Способы задать вопрос:</p>
-              <p>
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> — выделить область экрана
-                <br />
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> — скриншот всего экрана
-                <br />
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> — слушать разговор
-                <br />
-                <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> — листать ответы
-                <br />
-                <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> — прокручивать ответ
-                <br />
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> — сделать окно активным для ввода
-              </p>
-            </div>
+        <div
+          className="overlay-body-scroll"
+          ref={scrollRef}
+          onScroll={showHistory ? undefined : updateScrollFollowing}
+        >
+          {showHistory ? (
+            <InterviewHistory onClose={() => setShowHistory(false)} />
+          ) : (
+            <>
+              {cur?.error && <div className="error-banner">{cur.error}</div>}
+              {cur?.text && <Markdown text={cur.text} />}
+              {busy && !cur?.text && <div className="placeholder">Думаю…</div>}
+              {total === 0 && (
+                <div className="placeholder">
+                  <p>Готов помочь. Способы задать вопрос:</p>
+                  <p>
+                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> — выделить область экрана
+                    <br />
+                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> — скриншот всего экрана
+                    <br />
+                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> — слушать разговор
+                    <br />
+                    <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> — листать ответы
+                    <br />
+                    <kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> — прокручивать ответ
+                    <br />
+                    <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> — сделать окно активным для ввода
+                  </p>
+                </div>
+              )}
+            </>
           )}
         </div>
 
