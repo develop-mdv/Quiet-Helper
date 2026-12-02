@@ -15,7 +15,7 @@ export function buildProvider(config: ProviderConfig): LLMProvider {
       const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
       if (!apiKey) {
         throw new ProviderNotConfiguredError(
-          'Не задан API-ключ. Откройте настройки и введите ключ AllTokens.'
+          'Не задан API-ключ. Откройте настройки и введите ключ для вашего API.'
         )
       }
       return new OpenAiCompatProvider({
@@ -29,7 +29,7 @@ export function buildProvider(config: ProviderConfig): LLMProvider {
     case 'oauth-anthropic':
       return new AnthropicOAuthProvider({ model: config.model })
     case 'oauth-chatgpt':
-      return new ChatGptCodexProvider({ model: config.model })
+      return new ChatGptCodexProvider(config)
     default: {
       const _exhaustive: never = config
       throw new Error(`Неизвестный провайдер: ${JSON.stringify(_exhaustive)}`)

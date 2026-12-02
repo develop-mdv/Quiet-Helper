@@ -2,7 +2,7 @@ import { homedir } from 'os'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { LLMProvider, ProviderTestResult, StreamChatParams } from '../provider'
-import type { ChatMessage } from '@shared/types'
+import { DEFAULT_CODEX_MODEL, type ChatMessage } from '@shared/types'
 import type { ResponseInput } from 'openai/resources/responses/responses'
 
 /**
@@ -18,31 +18,6 @@ import type { ResponseInput } from 'openai/resources/responses/responses'
  */
 
 const CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex'
-
-/** Рекомендуемая по умолчанию модель для ChatGPT-аккаунта (GPT-5.6 Sol, GA июль 2026). */
-export const DEFAULT_CODEX_MODEL = 'gpt-5.6-sol'
-
-/** Модели Codex, которые бэкенд ChatGPT-аккаунта уже не принимает (свёрнуты в пользу GPT-5.6). */
-const DEPRECATED_CODEX_MODELS = new Set([
-  'gpt-5-codex',
-  'gpt-5',
-  'gpt-5.1-codex',
-  'gpt-5.2-codex',
-  'gpt-5.3-codex',
-  'gpt-5.3-codex-spark',
-  'gpt-5.4',
-  'gpt-5.4-mini',
-  'gpt-5.5',
-  // Голый алиас gpt-5.6 Codex-бэкенд отклоняет (400) — нужен явный -sol.
-  'gpt-5.6'
-])
-
-/** Заменяет пустую/устаревшую модель на поддерживаемую, иначе оставляет как есть. */
-export function normalizeCodexModel(model?: string): string {
-  const m = (model ?? '').trim()
-  if (!m || DEPRECATED_CODEX_MODELS.has(m)) return DEFAULT_CODEX_MODEL
-  return m
-}
 
 interface CodexAuth {
   access_token: string
@@ -94,9 +69,11 @@ export function isCodexAvailable(): boolean {
 export class ChatGptCodexProvider implements LLMProvider {
   readonly name = 'ChatGPT (Codex)'
   private defaultModel: string
+  private reasoningEffort?: string
 
-  constructor(opts: { model: string }) {
-    this.defaultModel = normalizeCodexModel(opts.model)
+  constructor(opts: { model: string; reasoningEffort?: string }) {
+    this.defaultModel = opts.model.trim() || DEFAULT_CODEX_MODEL
+    this.reasoningEffort = opts.reasoningEffort?.trim()
   }
 
   private buildInput(messages: ChatMessage[]): { instructions: string; input: ResponseInput } {
@@ -145,8 +122,8 @@ export class ChatGptCodexProvider implements LLMProvider {
         accept: 'text/event-stream'
       },
       body: JSON.stringify({
-        // Нормализуем и модель из настроек: устаревшие имена бэкенд отклонит.
-        model: normalizeCodexModel(params.model || this.defaultModel),
+        model: params.model.trim() || this.defaultModel,
+        ...(this.reasoningEffort && { reasoning: { effort: this.reasoningEffort } }),
         instructions,
         input,
         stream: true,

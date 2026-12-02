@@ -11,9 +11,17 @@ export type ProviderConfig =
     }
   | { kind: 'oauth-google'; model: string }
   | { kind: 'oauth-anthropic'; model: string }
-  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth' }
+  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth'; reasoningEffort?: string }
 
 export type ProviderKind = ProviderConfig['kind']
+
+export interface CodexModel {
+  id: string
+  label: string
+  isDefault: boolean
+  defaultEffort: string
+  efforts: string[]
+}
 
 /** Способ распознавания речи. */
 export type SttMode = 'local-whisper' | 'cloud-alltokens' | 'codex' | 'web-speech'
@@ -47,7 +55,7 @@ export interface KnowledgeDocMeta {
 
 export interface Settings {
   provider: ProviderConfig
-  /** Список сконфигурированных провайдеров (для быстрого переключения). */
+  customApiModels: string[]
   hotkeys: HotkeyMap
   stt: {
     mode: SttMode
@@ -79,6 +87,7 @@ export interface Settings {
 
 export const DEFAULT_ALLTOKENS_BASE_URL = 'https://api.alltokens.ru/api/v1'
 export const DEFAULT_MODEL = 'google/gemini-3.5-flash-lite'
+export const DEFAULT_CODEX_MODEL = 'gpt-6.2-sol'
 
 export const DEFAULT_HOTKEYS: HotkeyMap = {
   toggleOverlay: 'Control+\\',
@@ -101,6 +110,7 @@ export const DEFAULT_SYSTEM_PROMPT =
   'Форматируй ответ в Markdown, код — в блоках с указанием языка.'
 
 export const DEFAULT_SETTINGS: Settings = {
+  customApiModels: [],
   provider: {
     kind: 'apikey',
     baseUrl: DEFAULT_ALLTOKENS_BASE_URL,

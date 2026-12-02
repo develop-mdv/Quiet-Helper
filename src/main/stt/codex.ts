@@ -61,7 +61,7 @@ export async function transcribeCodex(wavBase64: string, language: string): Prom
       throw new Error(
         'Codex транскрибация: 403 (Cloudflare заблокировал запрос). Возможно, изменились ' +
           'требования chatgpt.com. Попробуйте обновить Codex или переключите STT на локальный ' +
-          'Whisper / облако AllTokens.'
+          'Whisper или «Облако (API)».'
       )
     }
     throw new Error(`Codex транскрибация: HTTP ${res.status}. ${detail.slice(0, 160)}`)

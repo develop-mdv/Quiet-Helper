@@ -8,6 +8,7 @@ import { windows } from './windows'
 import { captureScreen, captureRegion, downscaleDataUrl, type Rect } from './capture'
 import { transcriptBuffer } from './transcriptBuffer'
 import { buildProvider } from './llm/router'
+import { listCodexModels } from './llm/oauth/codex-models'
 import { transcribe } from './stt'
 import { isQuestion } from './questionDetector'
 import { isAnswerableQuestion } from './questionClassifier'
@@ -63,6 +64,7 @@ export function registerIpc(): void {
     }
   })
 
+  ipcMain.handle(IPC.listCodexModels, () => listCodexModels(app.getVersion()))
   ipcMain.handle(IPC.getInterviewHistory, () => interviewStore.history())
   ipcMain.handle(IPC.startInterview, () => {
     askService.startInterview()
@@ -101,7 +103,7 @@ export function registerIpc(): void {
   ipcMain.on(IPC.moveOverlay, (_e, dx: number, dy: number) => windows.moveOverlay(dx, dy))
   ipcMain.on(IPC.resizeOverlay, (_e, w: number, h: number) => windows.resizeOverlay(w, h))
   ipcMain.on(IPC.setClickThrough, (_e, enabled: boolean) => windows.setClickThrough(enabled))
-  ipcMain.on(IPC.setInteractive, (_e, interactive: boolean) => windows.setInteractive(interactive))
+  ipcMain.handle(IPC.getClickThrough, () => windows.isClickThrough())
   ipcMain.on(IPC.openSettings, () => windows.createSettings())
   ipcMain.on(IPC.quitApp, () => app.quit())
 

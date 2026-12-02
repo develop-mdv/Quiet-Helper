@@ -3,6 +3,7 @@ import { IPC, type OverlayCommand } from '@shared/ipc'
 import type {
   AskOptions,
   AudioSourceKind,
+  CodexModel,
   InterviewHistory,
   KnowledgeDocMeta,
   ProviderConfig,
@@ -32,6 +33,7 @@ const api = {
   onStream: (cb: (e: StreamEvent) => void): (() => void) => subscribe(IPC.onStream, cb),
   testProvider: (config: ProviderConfig): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke(IPC.testProvider, config),
+  listCodexModels: (): Promise<CodexModel[]> => ipcRenderer.invoke(IPC.listCodexModels),
 
   getInterviewHistory: (): Promise<InterviewHistory> => ipcRenderer.invoke(IPC.getInterviewHistory),
   startInterview: (): Promise<void> => ipcRenderer.invoke(IPC.startInterview),
@@ -52,8 +54,7 @@ const api = {
   resizeOverlay: (width: number, height: number): void =>
     ipcRenderer.send(IPC.resizeOverlay, width, height),
   setClickThrough: (enabled: boolean): void => ipcRenderer.send(IPC.setClickThrough, enabled),
-  setInteractive: (interactive: boolean): void =>
-    ipcRenderer.send(IPC.setInteractive, interactive),
+  getClickThrough: (): Promise<boolean> => ipcRenderer.invoke(IPC.getClickThrough),
   onSetClickThrough: (cb: (enabled: boolean) => void): (() => void) =>
     subscribe(IPC.setClickThrough, cb),
   openSettings: (): void => ipcRenderer.send(IPC.openSettings),
