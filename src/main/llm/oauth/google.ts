@@ -14,7 +14,7 @@ export class GoogleOAuthProvider implements LLMProvider {
   constructor(private opts: { model: string }) {}
 
   async streamChat(_params: StreamChatParams): Promise<void> {
-    throw new Error('OAuth Google ещё не подключён (этап M6). Пока используйте API-ключ AllTokens.')
+    throw new Error('OAuth Google ещё не подключён. Пока используйте API-ключ.')
   }
 
   async test(): Promise<ProviderTestResult> {

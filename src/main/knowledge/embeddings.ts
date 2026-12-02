@@ -26,7 +26,7 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
   if (texts.length === 0) return []
   const { apiKey, baseUrl, model } = embeddingConfig()
   if (!apiKey) {
-    throw new Error('Для семантического поиска нужен API-ключ AllTokens (задайте в настройках).')
+    throw new Error('Для семантического поиска нужен API-ключ. Введите его в настройках.')
   }
   const out: number[][] = []
   for (let i = 0; i < texts.length; i += BATCH) {

@@ -44,7 +44,7 @@ export async function transcribeLocal(
   if (!existsSync(bin) || !existsSync(modelPath)) {
     throw new Error(
       'Локальный Whisper не установлен. Установите модель в настройках или переключитесь ' +
-        'на облачную транскрибацию (AllTokens).'
+        'на «Облако (API)».'
     )
   }
 

@@ -2,7 +2,9 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   DEFAULT_ALLTOKENS_BASE_URL,
+  DEFAULT_CODEX_MODEL,
   DEFAULT_MODEL,
+  type CodexModel,
   type KnowledgeDocMeta,
   type KnowledgeSearchMode,
   type ProviderConfig,
@@ -16,7 +18,7 @@ const SECRET_ALLTOKENS = 'alltokens.apiKey'
 
 // Порядок = приоритет в UI: сначала два рабочих способа (ключ и Codex), затем OAuth-заглушки.
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
-  apikey: 'API-ключ (AllTokens)',
+  apikey: 'API-ключ',
   'oauth-chatgpt': 'Подписка ChatGPT (Codex)',
   'oauth-google': 'Google Gemini (OAuth)',
   'oauth-anthropic': 'Claude (OAuth)'
@@ -38,20 +40,19 @@ const API_MODELS: ModelOption[] = [
   { id: 'qwen/qwen3.7-plus', label: 'Qwen3.7 Plus — экономно, фото' }
 ]
 
-/**
- * Модели Codex, доступные с ChatGPT-аккаунтом (GPT-5.6, GA июль 2026).
- * Проверено запросом: Sol и Terra принимаются (200); голый алиас gpt-5.6 → 400,
- * gpt-5.6-luna → 404 (в Codex пока недоступна), поэтому их тут нет.
- */
-const CODEX_MODELS: ModelOption[] = [
-  { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol — флагман, макс. качество (Plus/Pro)' },
-  { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra — повседневная, дешевле (все тарифы)' }
-]
+const EFFORT_LABELS = new Map([
+  ['none', 'Без рассуждения'],
+  ['minimal', 'Минимальный'],
+  ['low', 'Низкий'],
+  ['medium', 'Средний'],
+  ['high', 'Высокий'],
+  ['xhigh', 'Очень высокий'],
+  ['max', 'Максимальный'],
+  ['ultra', 'Ультра']
+])
 
-function modelsFor(kind: ProviderKind): ModelOption[] {
-  if (kind === 'apikey') return API_MODELS
-  if (kind === 'oauth-chatgpt') return CODEX_MODELS
-  return []
+function effortLabel(effort: string): string {
+  return EFFORT_LABELS.get(effort) ?? effort
 }
 
 /** Embedding-модели AllTokens (проверено, что существуют). Эмбеддинги всегда идут по
@@ -64,23 +65,9 @@ const EMBEDDING_MODELS: ModelOption[] = [
   { id: 'qwen/qwen3-embedding-8b', label: 'Qwen3 Embedding 8B — 32k контекст' }
 ]
 
-/** Устаревшие Codex-модели (свёрнуты в пользу GPT-5.6) — авто-миграция на gpt-5.6-sol. */
-const DEPRECATED_CODEX = new Set([
-  'gpt-5-codex',
-  'gpt-5',
-  'gpt-5.1-codex',
-  'gpt-5.2-codex',
-  'gpt-5.3-codex',
-  'gpt-5.3-codex-spark',
-  'gpt-5.4',
-  'gpt-5.4-mini',
-  'gpt-5.5',
-  'gpt-5.6'
-])
-
 const STT_LABELS: Record<SttMode, string> = {
   'local-whisper': 'Локальный Whisper',
-  'cloud-alltokens': 'Облако (AllTokens)',
+  'cloud-alltokens': 'Облако (API)',
   codex: 'Codex (подписка ChatGPT)',
   'web-speech': 'Web Speech (мик)'
 }
@@ -92,7 +79,11 @@ function SettingsApp(): JSX.Element {
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [customModel, setCustomModel] = useState(false)
+  const [addingApiModel, setAddingApiModel] = useState(false)
+  const [apiModelId, setApiModelId] = useState('')
+  const [codexModels, setCodexModels] = useState<CodexModel[]>([])
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [catalogRefresh, setCatalogRefresh] = useState(0)
   const [docs, setDocs] = useState<KnowledgeDocMeta[]>([])
   const [kbTitle, setKbTitle] = useState('')
   const [kbText, setKbText] = useState('')
@@ -103,14 +94,14 @@ function SettingsApp(): JSX.Element {
   useEffect(() => {
     void (async () => {
       const s = await window.api.getSettings()
-      // Авто-миграция устаревшей модели Codex на рекомендуемую.
-      if (s.provider.kind === 'oauth-chatgpt' && DEPRECATED_CODEX.has(s.provider.model)) {
-        s.provider = { ...s.provider, model: 'gpt-5.6-sol' }
+      // Добавляем к списку собственную модель, выбранную до появления каталога.
+      if (s.provider.kind === 'apikey' && s.provider.model.trim()) {
+        const model = s.provider.model.trim()
+        if (!API_MODELS.some(({ id }) => id === model) && !s.customApiModels.includes(model)) {
+          s.customApiModels = [...s.customApiModels, model]
+        }
       }
       setSettings(s)
-      // Если сохранённая модель не из каталога — сразу режим «своя модель».
-      const known = modelsFor(s.provider.kind).some((m) => m.id === s.provider.model)
-      setCustomModel(modelsFor(s.provider.kind).length > 0 && !known)
       setHasKey(await window.api.hasSecret(SECRET_ALLTOKENS))
       setDocs(await window.api.kbList())
       setEmbCustom(!EMBEDDING_MODELS.some((m) => m.id === s.knowledgeBase.embeddingModel))
@@ -118,9 +109,39 @@ function SettingsApp(): JSX.Element {
     return window.api.onKbChanged(setDocs)
   }, [])
 
+  const usingCodex = settings?.provider.kind === 'oauth-chatgpt'
+  useEffect(() => {
+    if (!usingCodex) return
+    let active = true
+    setCatalogStatus('loading')
+    void window.api.listCodexModels().then((models) => {
+      if (!active) return
+      setCodexModels(models)
+      setCatalogStatus('ready')
+      setSettings((current) => {
+        if (current?.provider.kind !== 'oauth-chatgpt') return current
+        const config = current.provider
+        const model = config.model || (models.find(({ isDefault }) => isDefault) ?? models[0]).id
+        const available = models.find(({ id }) => id === model)
+        const reasoningEffort = available && config.reasoningEffort &&
+          !available.efforts.includes(config.reasoningEffort) ? undefined : config.reasoningEffort
+        if (config.model === model && config.reasoningEffort === reasoningEffort) return current
+        return { ...current, provider: { ...config, model, reasoningEffort } }
+      })
+    }, () => {
+      if (active) setCatalogStatus('error')
+    })
+    return () => { active = false }
+  }, [usingCodex, catalogRefresh])
+
   if (!settings) return <div className="settings">Загрузка…</div>
 
   const provider = settings.provider
+  const selectedCodexModel = codexModels.find(({ id }) => id === provider.model)
+  const apiModels = [
+    ...API_MODELS,
+    ...settings.customApiModels.map((id) => ({ id, label: id }))
+  ]
   const patch = (p: Partial<Settings>): void => setSettings({ ...settings, ...p } as Settings)
   const patchProvider = (p: Partial<ProviderConfig>): void =>
     setSettings({ ...settings, provider: { ...provider, ...p } as ProviderConfig })
@@ -132,25 +153,36 @@ function SettingsApp(): JSX.Element {
   }
 
   const setKind = (kind: ProviderKind): void => {
+    if (provider.kind === kind) return
     // При смене способа берём рекомендуемую модель этого способа (модели несовместимы).
     let next: ProviderConfig
     if (kind === 'apikey') {
       next = { kind, baseUrl: DEFAULT_ALLTOKENS_BASE_URL, model: DEFAULT_MODEL }
     } else if (kind === 'oauth-chatgpt') {
-      next = { kind, model: 'gpt-5.6-sol', source: 'codex-cli' }
+      next = { kind, model: '', source: 'codex-cli' }
     } else {
       next = { kind, model: DEFAULT_MODEL }
     }
     setSettings({ ...settings, provider: next })
-    setCustomModel(false)
+    setAddingApiModel(false)
     setTest(null)
   }
 
-  /** Атомарно включает весь рабочий контур, а не только провайдера ответов. */
-  const enableAllTokensFullCycle = async (): Promise<void> => {
+  const addApiModel = (): void => {
+    const model = apiModelId.trim()
+    if (provider.kind !== 'apikey' || !model) return
+    const customApiModels = apiModels.some(({ id }) => id === model)
+      ? settings.customApiModels
+      : [...settings.customApiModels, model]
+    patch({ customApiModels, provider: { ...provider, model } })
+    setApiModelId('')
+    setAddingApiModel(false)
+  }
+
+  const enableApiFullCycle = async (): Promise<void> => {
     const enteredKey = apiKey.trim()
     if (!hasKey && !enteredKey) {
-      setTest({ ok: false, message: 'Сначала введите API-ключ AllTokens.' })
+      setTest({ ok: false, message: 'Сначала введите API-ключ.' })
       return
     }
     if (enteredKey) {
@@ -159,7 +191,7 @@ function SettingsApp(): JSX.Element {
       setApiKey('')
     }
 
-    const nextProvider: ProviderConfig = {
+    const nextProvider: ProviderConfig = provider.kind === 'apikey' ? provider : {
       kind: 'apikey',
       baseUrl: DEFAULT_ALLTOKENS_BASE_URL,
       model: DEFAULT_MODEL
@@ -178,13 +210,14 @@ function SettingsApp(): JSX.Element {
       stt: nextStt,
       behavior: nextBehavior
     })
-    setCustomModel(false)
+    setAddingApiModel(false)
     await window.api.updateSettings({
       provider: nextProvider,
+      customApiModels: settings.customApiModels,
       stt: nextStt,
       behavior: nextBehavior
     })
-    setTest({ ok: true, message: 'Полный цикл AllTokens включён: аудио → текст → автоответ.' })
+    setTest({ ok: true, message: 'Полный цикл API включён. Аудио → текст → автоответ.' })
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
   }
@@ -197,6 +230,7 @@ function SettingsApp(): JSX.Element {
     }
     await window.api.updateSettings({
       provider: settings.provider,
+      customApiModels: settings.customApiModels,
       hotkeys: settings.hotkeys,
       stt: settings.stt,
       behavior: settings.behavior,
@@ -253,13 +287,13 @@ function SettingsApp(): JSX.Element {
     setKbText('')
   }
 
-  // Сохранить ключ AllTokens (нужен для эмбеддингов, даже если отвечает Codex/OAuth).
-  const saveAllTokensKey = async (): Promise<void> => {
+  // Ключ нужен для эмбеддингов и при ответах через Codex.
+  const saveEmbeddingApiKey = async (): Promise<void> => {
     if (!apiKey.trim()) return
     await window.api.setSecret(SECRET_ALLTOKENS, apiKey.trim())
     setHasKey(true)
     setApiKey('')
-    setKbMsg('Ключ AllTokens сохранён — семантический поиск включён')
+    setKbMsg('API-ключ сохранён. Семантический поиск включён.')
     setTimeout(() => setKbMsg(''), 2200)
   }
 
@@ -301,14 +335,14 @@ function SettingsApp(): JSX.Element {
           }
         >
           <div>
-            <b>Полный цикл через AllTokens API</b>
+            <b>Полный цикл API</b>
             <br />
             Один режим включает ответы, облачную расшифровку и автоответ на найденные вопросы.
           </div>
           <button
             className="btn primary"
             style={{ marginTop: 10 }}
-            onClick={() => void enableAllTokensFullCycle()}
+            onClick={() => void enableApiFullCycle()}
           >
             Включить полный цикл API
           </button>
@@ -339,7 +373,7 @@ function SettingsApp(): JSX.Element {
               />
             </div>
             <div className="field">
-              <label>API-ключ AllTokens {hasKey && '· (ключ сохранён)'}</label>
+              <label>API-ключ {hasKey && '· (ключ сохранён)'}</label>
               <input
                 type="password"
                 placeholder={hasKey ? '•••••••• (оставьте пустым, чтобы не менять)' : 'sk-...'}
@@ -387,53 +421,107 @@ function SettingsApp(): JSX.Element {
         {(provider.kind === 'oauth-google' || provider.kind === 'oauth-anthropic') && (
           <div className="warn-box">
             Официальный OAuth ({PROVIDER_LABELS[provider.kind]}) будет подключён на этапе M6.
-            Пока используйте API-ключ AllTokens.
+            Пока используйте API-ключ.
           </div>
         )}
 
         <div className="field">
-          <label>Модель</label>
-          {modelsFor(provider.kind).length > 0 ? (
+          <label htmlFor="answer-model">Модель</label>
+          {provider.kind === 'apikey' ? (
             <>
               <select
-                value={customModel ? '__custom__' : provider.model}
-                onChange={(e) => {
-                  if (e.target.value === '__custom__') {
-                    setCustomModel(true)
-                  } else {
-                    setCustomModel(false)
-                    patchProvider({ model: e.target.value })
-                  }
-                }}
+                id="answer-model"
+                value={provider.model}
+                onChange={(e) => patchProvider({ model: e.target.value })}
               >
-                {modelsFor(provider.kind).map((m) => (
+                {apiModels.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>
                 ))}
-                {!customModel &&
-                  !modelsFor(provider.kind).some((m) => m.id === provider.model) && (
-                    <option value={provider.model}>{provider.model} (текущая)</option>
-                  )}
-                <option value="__custom__">✏️ Другая модель…</option>
+                {!apiModels.some(({ id }) => id === provider.model) && (
+                  <option value={provider.model}>{provider.model || 'Выберите модель'}</option>
+                )}
               </select>
-              {customModel && (
-                <input
-                  type="text"
-                  placeholder="Точный ID модели, напр. google/gemini-3.5-flash-lite"
-                  value={provider.model}
-                  onChange={(e) => patchProvider({ model: e.target.value })}
-                  style={{ marginTop: 8 }}
-                />
+              {addingApiModel ? (
+                <form className="actions" onSubmit={(event) => {
+                  event.preventDefault()
+                  addApiModel()
+                }}>
+                  <input
+                    aria-label="ID модели API"
+                    placeholder="Точный ID модели"
+                    value={apiModelId}
+                    onChange={(event) => setApiModelId(event.target.value)}
+                  />
+                  <button className="btn" type="submit" disabled={!apiModelId.trim()}>Добавить</button>
+                </form>
+              ) : (
+                <div className="actions">
+                  <button className="btn" onClick={() => setAddingApiModel(true)}>Добавить модель…</button>
+                  {settings.customApiModels.includes(provider.model) && (
+                    <button className="btn" onClick={() => patch({
+                      customApiModels: settings.customApiModels.filter((id) => id !== provider.model),
+                      provider: { ...provider, model: DEFAULT_MODEL }
+                    })}>Убрать из списка</button>
+                  )}
+                </div>
               )}
               <div className="hint">
-                {provider.kind === 'apikey'
-                  ? 'Все модели в списке понимают изображения (для вопросов с экрана). Облачная транскрибация аудио работает только с моделями Gemini.'
-                  : 'Модели тарифицируются по вашей подписке ChatGPT. Варианты gpt-5.x-codex для ChatGPT-аккаунта не поддерживаются.'}
+                Укажите ID из каталога вашего API. Для вопросов с экрана модель должна поддерживать изображения.
               </div>
+            </>
+          ) : provider.kind === 'oauth-chatgpt' ? (
+            <>
+              {codexModels.length > 0 ? (
+                <select
+                  id="answer-model"
+                  value={provider.model}
+                  onChange={(event) => patchProvider({ model: event.target.value, reasoningEffort: undefined })}
+                >
+                  {!selectedCodexModel && (
+                    <option value={provider.model}>{provider.model || 'Выберите модель'}</option>
+                  )}
+                  {codexModels.map(({ id, label, isDefault }) => (
+                    <option key={id} value={id}>{label}{isDefault ? ' (по умолчанию)' : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="answer-model"
+                  placeholder={DEFAULT_CODEX_MODEL}
+                  value={provider.model}
+                  onChange={(event) => patchProvider({ model: event.target.value, reasoningEffort: undefined })}
+                />
+              )}
+              <div className="actions">
+                <button className="btn" disabled={catalogStatus === 'loading'} onClick={() => setCatalogRefresh((n) => n + 1)}>
+                  {catalogStatus === 'loading' ? 'Загружаю модели…' : 'Обновить список моделей'}
+                </button>
+              </div>
+              {catalogStatus === 'error' && (
+                <div className="hint">Каталог недоступен. Проверьте, что команда <code>codex</code> доступна, и обновите список.</div>
+              )}
+              <label htmlFor="codex-effort">Уровень рассуждения (reasoning)</label>
+              <select
+                id="codex-effort"
+                value={provider.reasoningEffort ?? ''}
+                onChange={(event) => patchProvider({ reasoningEffort: event.target.value || undefined })}
+              >
+                <option value="">По умолчанию</option>
+                {provider.reasoningEffort && !selectedCodexModel && (
+                  <option value={provider.reasoningEffort}>{effortLabel(provider.reasoningEffort)} (сохранённый)</option>
+                )}
+                {selectedCodexModel?.efforts.map((effort) => (
+                  <option key={effort} value={effort}>
+                    {effortLabel(effort)}{effort === selectedCodexModel.defaultEffort ? ' (рекомендован Codex)' : ''}
+                  </option>
+                ))}
+              </select>
             </>
           ) : (
             <input
+              id="answer-model"
               type="text"
               value={provider.model}
               onChange={(e) => patchProvider({ model: e.target.value })}
@@ -456,7 +544,7 @@ function SettingsApp(): JSX.Element {
 
       {/* Распознавание речи */}
       <div className="section">
-        <h2>Слушание разговора (STT)</h2>
+        <h2>Слушание разговора</h2>
         <div className="field">
           <label>Движок распознавания</label>
           <div className="pill-group">
@@ -473,8 +561,8 @@ function SettingsApp(): JSX.Element {
           <div className="hint">
             <b>Локальный Whisper</b> — офлайн и бесплатно, требует установки модели.{' '}
             <b>Codex</b> — по вашей подписке ChatGPT (whisper-1), нужен <code>codex login</code>.{' '}
-            <b>Облако AllTokens</b> — по API-ключу (Gemini). Если локальный Whisper не установлен,
-            используется облако AllTokens.
+            <b>Облако (API)</b> — слушание разговора по API-ключу. Этот режим также включается,
+            если локальный Whisper не установлен.
           </div>
         </div>
         <div className="row">
@@ -642,14 +730,14 @@ function SettingsApp(): JSX.Element {
         {settings.knowledgeBase.searchMode !== 'lexical' && (
           <div className="hint">
             Семантика находит ответ, даже если вопрос задан «своими словами». Эмбеддинги идут
-            по ключу AllTokens (у подписки ChatGPT/Codex эндпоинта эмбеддингов нет), считаются
+            по API-ключу, считаются
             один раз и кешируются. Без ключа — автоматический откат на лексический поиск.
           </div>
         )}
 
         {settings.knowledgeBase.searchMode !== 'lexical' && provider.kind !== 'apikey' && (
           <div className="field">
-            <label>API-ключ AllTokens для эмбеддингов {hasKey && '· сохранён ✓'}</label>
+            <label>API-ключ для эмбеддингов {hasKey && '· сохранён ✓'}</label>
             <div className="row">
               <input
                 type="password"
@@ -660,7 +748,7 @@ function SettingsApp(): JSX.Element {
               <button
                 className="btn"
                 style={{ flex: '0 0 auto' }}
-                onClick={saveAllTokensKey}
+                onClick={saveEmbeddingApiKey}
                 disabled={!apiKey.trim()}
               >
                 Сохранить ключ
@@ -668,7 +756,7 @@ function SettingsApp(): JSX.Element {
             </div>
             <div className="hint">
               Вы отвечаете через «{PROVIDER_LABELS[provider.kind]}», но эмбеддинги считаются по
-              ключу AllTokens. Введите ключ здесь — семантический поиск заработает независимо от
+              API-ключу. Введите его здесь — семантический поиск заработает независимо от
               провайдера ответов.
             </div>
           </div>

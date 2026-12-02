@@ -11,7 +11,7 @@ import { apiErrorFromResponse, runApiRequest } from '../apiRequest'
 export async function transcribeCloud(wavBase64: string, language: string): Promise<string> {
   const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
   if (!apiKey) {
-    throw new Error('Для облачной транскрибации нужен API-ключ AllTokens (задайте в настройках).')
+    throw new Error('Для облачного распознавания речи нужен API-ключ. Введите его в настройках.')
   }
   const provider = settingsStore.get().provider
   const baseUrl = provider.kind === 'apikey' ? provider.baseUrl.trim().replace(/\/+$/, '') : DEFAULT_ALLTOKENS_BASE_URL
@@ -53,7 +53,7 @@ export async function transcribeCloud(wavBase64: string, language: string): Prom
         ]
       })
     })
-    if (!res.ok) throw await apiErrorFromResponse(res, 'AllTokens транскрибация')
+    if (!res.ok) throw await apiErrorFromResponse(res, 'Облако (API)')
     return (await res.json()) as {
       choices?: { message?: { content?: string } }[]
     }

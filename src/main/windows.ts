@@ -2,6 +2,7 @@ import { BrowserWindow, screen } from 'electron'
 import { join } from 'path'
 import { applyStealth, reassertStealth, setClickThrough } from './stealth'
 import { settingsStore } from './settingsStore'
+import { IPC } from '@shared/ipc'
 
 const RENDERER_DEV_URL = process.env['ELECTRON_RENDERER_URL']
 
@@ -62,6 +63,7 @@ class WindowManager {
     win.setOpacity(settingsStore.get().behavior.overlayOpacity)
 
     loadEntry(win, 'overlay')
+    win.on('focus', () => win.setSkipTaskbar(true))
     win.on('closed', () => {
       this.overlay = null
     })
@@ -111,13 +113,7 @@ class WindowManager {
   setClickThrough(enabled: boolean): void {
     this.clickThrough = enabled
     if (this.overlay && !this.overlay.isDestroyed()) setClickThrough(this.overlay, enabled)
-  }
-
-  /** Временно делает окно интерактивным (для набора текста в панели). */
-  setInteractive(interactive: boolean): void {
-    if (this.overlay && !this.overlay.isDestroyed()) {
-      setClickThrough(this.overlay, !interactive)
-    }
+    this.sendToOverlay(IPC.setClickThrough, enabled)
   }
 
   isClickThrough(): boolean {

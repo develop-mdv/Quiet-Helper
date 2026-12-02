@@ -194,7 +194,14 @@ export function OverlayApp(): JSX.Element {
     const offTranscript = window.api.onTranscript((seg) =>
       setTranscript((prev) => [...prev.slice(-40), seg])
     )
-    const offClick = window.api.onSetClickThrough((enabled) => setInteractive(!enabled))
+    let receivedMode = false
+    const offClick = window.api.onSetClickThrough((enabled) => {
+      receivedMode = true
+      setInteractive(!enabled)
+    })
+    void window.api.getClickThrough().then((enabled) => {
+      if (!receivedMode) setInteractive(!enabled)
+    })
     void window.api.getSettings().then((s) => setKbEnabled(s.knowledgeBase.enabled))
     void window.api.kbList().then((d) => setKbCount(d.length))
     const offKb = window.api.onKbChanged((d) => setKbCount(d.length))
@@ -208,6 +215,7 @@ export function OverlayApp(): JSX.Element {
     })
     return () => {
       restore = false
+      receivedMode = true
       offStream()
       offInterview()
       offTranscript()
@@ -231,11 +239,6 @@ export function OverlayApp(): JSX.Element {
     setInput('')
     await window.api.ask({ prompt: text })
   }, [input])
-
-  const setInteractiveMode = (on: boolean): void => {
-    setInteractive(on)
-    window.api.setClickThrough(!on)
-  }
 
   const captureScreen = async (): Promise<void> => {
     try {
@@ -277,7 +280,7 @@ export function OverlayApp(): JSX.Element {
           <button
             className="icon-btn"
             title={interactive ? 'Сделать сквозным (не перехватывать мышь)' : 'Сделать активным'}
-            onClick={() => setInteractiveMode(!interactive)}
+            onClick={() => window.api.setClickThrough(interactive)}
           >
             {interactive ? '👆' : '✋'}
           </button>
@@ -413,7 +416,6 @@ export function OverlayApp(): JSX.Element {
             value={input}
             placeholder={interactive ? 'Спросить что угодно…' : 'Ctrl+Shift+C, чтобы печатать'}
             onChange={(e) => setInput(e.target.value)}
-            onFocus={() => window.api.setInteractive(true)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()

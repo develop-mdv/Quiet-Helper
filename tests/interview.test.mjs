@@ -46,6 +46,7 @@ const { buildProvider } = await import('../src/main/llm/router.ts')
 const { settingsStore } = await import('../src/main/settingsStore.ts')
 const { secretStore, SECRET_KEYS } = await import('../src/main/secrets.ts')
 const { transcriptBuffer } = await import('../src/main/transcriptBuffer.ts')
+const { setClickThrough } = await import('../src/main/stealth.ts')
 
 const requests = []
 let respondToApi = (_body) => ['Ответ API']
@@ -143,7 +144,12 @@ test('queued follow-ups carry SQL context, persist on disk and survive a provide
     'user', 'assistant', 'user', 'assistant', 'user'
   ])
   assert.equal(codexRequests[1].input[0].content, question)
+  assert.equal(codexRequests[1].reasoning, undefined)
   assert.equal(interviewStore.history().current.turns[2].answer, 'Ответ Codex')
+  settingsStore.update({ provider: { ...codex, model: 'gpt-6.2-sol', reasoningEffort: 'high' } })
+  assert.equal((await buildProvider(settingsStore.get().provider).test()).ok, true)
+  assert.equal(codexRequests[2].model, 'gpt-6.2-sol')
+  assert.deepEqual(codexRequests[2].reasoning, { effort: 'high' })
   endEvent = 'error'
   const failed = []
   await askService.ask({ prompt: 'Неудачный запрос' }, (event) => failed.push(event))
@@ -182,4 +188,35 @@ test('audio and screen prompts are listed by question and canceled turns never e
   await askService.ask({ prompt: 'Оборванный ответ' }, (event) => interrupted.push(event))
   assert.match(interrupted.at(-1).message, /Поток API прервался/)
   assert.equal(interviewStore.history().current.turns.length, 2)
+})
+
+test('custom API model IDs survive saving and switching providers', () => {
+  const model = 'vendor/custom-chat'
+  settingsStore.update({ provider: { ...api, model }, customApiModels: [model] })
+  settingsStore.update({ provider: codex })
+  settingsStore.init()
+  assert.deepEqual(settingsStore.get().customApiModels, [model])
+  assert.equal(settingsStore.get().provider.kind, 'oauth-chatgpt')
+})
+
+test('overlay keeps its taskbar tab hidden when focusability changes', () => {
+  let canFocus = true
+  let skipTaskbar = true
+  let ignoreMouse = false
+  const win = {
+    isFocusable: () => canFocus,
+    setFocusable(value) {
+      canFocus = value
+      // On Windows Electron calls SetSkipTaskbar(!focusable).
+      skipTaskbar = !value
+    },
+    setSkipTaskbar: (value) => { skipTaskbar = value },
+    setIgnoreMouseEvents: (value) => { ignoreMouse = value }
+  }
+  for (const enabled of [true, false, false, true]) {
+    setClickThrough(win, enabled)
+    assert.equal(canFocus, !enabled)
+    assert.equal(ignoreMouse, enabled)
+    assert.equal(skipTaskbar, true)
+  }
 })

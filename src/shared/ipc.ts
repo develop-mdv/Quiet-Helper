@@ -16,6 +16,7 @@ export const IPC = {
   cancelAsk: 'llm:cancel',
   onStream: 'llm:stream',
   testProvider: 'llm:test',
+  listCodexModels: 'llm:codex-models',
 
   getInterviewHistory: 'interview:history',
   startInterview: 'interview:start',
@@ -36,7 +37,7 @@ export const IPC = {
   moveOverlay: 'overlay:move',
   resizeOverlay: 'overlay:resize',
   setClickThrough: 'overlay:setClickThrough',
-  setInteractive: 'overlay:setInteractive',
+  getClickThrough: 'overlay:getClickThrough',
   openSettings: 'window:openSettings',
   quitApp: 'app:quit',
 

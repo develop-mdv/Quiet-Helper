@@ -28,7 +28,6 @@ export const commands = {
 
   toggleClickThrough(): void {
     windows.setClickThrough(!windows.isClickThrough())
-    windows.sendToOverlay(IPC.setClickThrough, windows.isClickThrough())
   },
 
   /** Полный скриншот экрана -> вопрос к модели. */

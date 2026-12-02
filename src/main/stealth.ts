@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import type { BrowserWindow } from 'electron'
 
 /**
  * Применяет к окну «стелс»-режим: невидимость для программного захвата экрана
@@ -39,6 +39,8 @@ export function reassertStealth(win: BrowserWindow): void {
  */
 export function setClickThrough(win: BrowserWindow, enabled: boolean): void {
   // Игнорирование мыши само по себе не запрещает активацию окна с клавиатуры.
-  win.setFocusable(!enabled)
+  if (win.isFocusable() === enabled) win.setFocusable(!enabled)
+  // На Windows setFocusable(true) добавляет окно на панель задач.
+  win.setSkipTaskbar(true)
   win.setIgnoreMouseEvents(enabled, { forward: true })
 }
