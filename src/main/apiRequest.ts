@@ -20,7 +20,7 @@ function abortError(): Error {
 }
 
 /**
- * Chat, cloud STT and embeddings use the same key, so they must share one
+ * Chat, cloud STT and embeddings use the same API connection, so they share one
  * process-wide in-flight limit.
  */
 class ApiRequestLimiter {
@@ -198,8 +198,7 @@ function retryDelayMs(error: unknown, attempt: number): number {
   const backoffWithJitter = Math.round(base * (1 + Math.random() * 0.25))
   const serverDelay = retryAfterFromError(error)
   if (serverDelay !== undefined) {
-    // AllTokens may return reset=0 while an earlier in-flight request is still
-    // releasing reserved balance. Never turn that hint into a retry storm.
+    // Some APIs return reset=0 while an earlier request is still settling.
     return Math.min(MAX_SERVER_RETRY_DELAY_MS, Math.max(backoffWithJitter, serverDelay))
   }
   return backoffWithJitter
@@ -271,7 +270,7 @@ function parseRetryAfter(value: string): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now())
 }
 
-/** AllTokens documents X-Rate-Limit-Reset but does not fix one value format. */
+/** Compatible endpoints report rate-limit resets in different formats. */
 function parseRateLimitReset(value: string): number | undefined {
   const normalized = value.trim().toLowerCase()
   const duration = normalized.match(/^(\d+(?:\.\d+)?)\s*(ms|s|m|h)$/)

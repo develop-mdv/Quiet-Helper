@@ -1,10 +1,11 @@
 import type { ProviderConfig } from '@shared/types'
+import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
 import type { LLMProvider } from './provider'
-import { OpenAiCompatProvider } from './alltokens'
+import { OpenAiCompatProvider } from './openai-compatible'
 import { GoogleOAuthProvider } from './oauth/google'
 import { AnthropicOAuthProvider } from './oauth/anthropic'
 import { ChatGptCodexProvider } from './oauth/chatgpt-codex'
-import { secretStore, SECRET_KEYS } from '../secrets'
+import { secretStore } from '../secrets'
 
 export class ProviderNotConfiguredError extends Error {}
 
@@ -12,15 +13,12 @@ export class ProviderNotConfiguredError extends Error {}
 export function buildProvider(config: ProviderConfig): LLMProvider {
   switch (config.kind) {
     case 'apikey': {
-      const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
-      if (!apiKey) {
-        throw new ProviderNotConfiguredError(
-          'Не задан API-ключ. Откройте настройки и введите ключ для вашего API.'
-        )
-      }
+      const baseUrl = normalizeApiBaseUrl(config.baseUrl)
+      if (!baseUrl) throw new ProviderNotConfiguredError('Укажите базовый URL API в настройках.')
+      if (!config.model.trim()) throw new ProviderNotConfiguredError('Укажите ID модели для ответов.')
       return new OpenAiCompatProvider({
-        baseUrl: config.baseUrl.trim(),
-        apiKey,
+        baseUrl,
+        apiKey: secretStore.get(apiKeySecret(baseUrl))?.trim(),
         model: config.model
       })
     }
@@ -35,9 +33,4 @@ export function buildProvider(config: ProviderConfig): LLMProvider {
       throw new Error(`Неизвестный провайдер: ${JSON.stringify(_exhaustive)}`)
     }
   }
-}
-
-/** Возвращает model из конфига (для передачи в streamChat). */
-export function modelOf(config: ProviderConfig): string {
-  return config.model
 }

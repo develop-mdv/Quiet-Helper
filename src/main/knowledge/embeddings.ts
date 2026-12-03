@@ -1,40 +1,37 @@
-import { secretStore, SECRET_KEYS } from '../secrets'
+import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
+import { secretStore } from '../secrets'
 import { settingsStore } from '../settingsStore'
-import { DEFAULT_ALLTOKENS_BASE_URL } from '@shared/types'
 import { apiErrorFromResponse, runApiRequest } from '../apiRequest'
 
-/** Есть ли ключ AllTokens для вычисления эмбеддингов. */
-export function isEmbeddingConfigured(): boolean {
-  return secretStore.has(SECRET_KEYS.alltokensApiKey)
+export interface EmbeddingConfig {
+  apiKey?: string
+  baseUrl: string
+  model: string
 }
 
-export function currentEmbeddingModel(): string {
-  return settingsStore.get().knowledgeBase.embeddingModel
-}
-
-function embeddingConfig(): { apiKey: string | null; baseUrl: string; model: string } {
-  const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)
-  const provider = settingsStore.get().provider
-  const baseUrl = provider.kind === 'apikey' ? provider.baseUrl : DEFAULT_ALLTOKENS_BASE_URL
-  return { apiKey, baseUrl, model: currentEmbeddingModel() }
+export function getEmbeddingConfig(): EmbeddingConfig | null {
+  const { apiConnection, knowledgeBase } = settingsStore.get()
+  const baseUrl = normalizeApiBaseUrl(apiConnection.baseUrl)
+  const model = knowledgeBase.embeddingModel.trim()
+  if (!baseUrl || !model) return null
+  return { baseUrl, model, apiKey: secretStore.get(apiKeySecret(baseUrl))?.trim() }
 }
 
 const BATCH = 96
 
-/** Векторизует список текстов через OpenAI-совместимый /embeddings AllTokens. */
-export async function embedTexts(texts: string[]): Promise<number[][]> {
+/** Векторизует список текстов через OpenAI-совместимый /embeddings. */
+export async function embedTexts(texts: string[], { apiKey, baseUrl, model }: EmbeddingConfig): Promise<number[][]> {
   if (texts.length === 0) return []
-  const { apiKey, baseUrl, model } = embeddingConfig()
-  if (!apiKey) {
-    throw new Error('Для семантического поиска нужен API-ключ. Введите его в настройках.')
-  }
   const out: number[][] = []
   for (let i = 0; i < texts.length; i += BATCH) {
     const batch = texts.slice(i, i + BATCH)
     const json = await runApiRequest(async () => {
       const res = await fetch(`${baseUrl}/embeddings`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          ...(apiKey && { Authorization: `Bearer ${apiKey}` }),
+          'Content-Type': 'application/json'
+        },
         body: JSON.stringify({ model, input: batch })
       })
       if (!res.ok) throw await apiErrorFromResponse(res, 'Эмбеддинги')
@@ -46,8 +43,8 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
   return out
 }
 
-export async function embedOne(text: string): Promise<number[]> {
-  const [v] = await embedTexts([text])
+export async function embedOne(text: string, config: EmbeddingConfig): Promise<number[]> {
+  const [v] = await embedTexts([text], config)
   return v ?? []
 }
 

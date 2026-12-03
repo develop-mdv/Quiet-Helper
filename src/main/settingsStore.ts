@@ -11,16 +11,29 @@ class SettingsStore {
   private filePath = ''
   private cache: Settings = DEFAULT_SETTINGS
   private listeners = new Set<(s: Settings) => void>()
+  legacyApiBaseUrl = ''
 
   init(): void {
     this.filePath = join(app.getPath('userData'), 'settings.json')
+    this.legacyApiBaseUrl = ''
     this.cache = this.load()
   }
 
   private load(): Settings {
     try {
       if (existsSync(this.filePath)) {
-        const raw = JSON.parse(readFileSync(this.filePath, 'utf-8'))
+        const raw = JSON.parse(readFileSync(this.filePath, 'utf-8')) as Partial<Settings>
+        if (!raw.apiConnection && raw.provider?.kind === 'apikey') {
+          this.legacyApiBaseUrl = raw.provider.baseUrl
+        }
+        if (raw.stt?.mode?.startsWith('cloud-') && raw.stt.mode !== 'cloud-api') {
+          raw.stt = {
+            ...raw.stt,
+            mode: 'cloud-api',
+            apiFormat: 'chat-audio',
+            apiModel: raw.provider?.kind === 'apikey' ? raw.provider.model : ''
+          }
+        }
         return this.merge(DEFAULT_SETTINGS, raw)
       }
     } catch (err) {
@@ -31,10 +44,15 @@ class SettingsStore {
 
   /** Глубокое слияние: сохранённые значения поверх дефолтов (для новых полей). */
   private merge(base: Settings, saved: Partial<Settings>): Settings {
+    const provider = saved.provider ?? base.provider
+    const apiConnection = saved.apiConnection ?? (saved.provider?.kind === 'apikey'
+      ? { baseUrl: saved.provider.baseUrl, model: saved.provider.model }
+      : base.apiConnection)
     return {
       ...base,
       ...saved,
-      provider: { ...(saved.provider ?? base.provider) } as Settings['provider'],
+      apiConnection,
+      provider: provider.kind === 'apikey' ? { kind: 'apikey', ...apiConnection } : { ...provider },
       hotkeys: { ...base.hotkeys, ...(saved.hotkeys ?? {}) },
       stt: { ...base.stt, ...(saved.stt ?? {}) },
       behavior: { ...base.behavior, ...(saved.behavior ?? {}) },

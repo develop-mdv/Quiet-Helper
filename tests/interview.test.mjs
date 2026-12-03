@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -44,7 +44,10 @@ const { askService } = await import('../src/main/askService.ts')
 const { InterviewStore, interviewStore } = await import('../src/main/interviewStore.ts')
 const { buildProvider } = await import('../src/main/llm/router.ts')
 const { settingsStore } = await import('../src/main/settingsStore.ts')
-const { secretStore, SECRET_KEYS } = await import('../src/main/secrets.ts')
+const { secretStore } = await import('../src/main/secrets.ts')
+const { apiKeySecret } = await import('../src/shared/apiConnection.ts')
+const { transcribeCloud } = await import('../src/main/stt/cloud.ts')
+const { embedOne, getEmbeddingConfig } = await import('../src/main/knowledge/embeddings.ts')
 const { transcriptBuffer } = await import('../src/main/transcriptBuffer.ts')
 const { setClickThrough } = await import('../src/main/stealth.ts')
 
@@ -54,12 +57,32 @@ let completeApiStream = true
 const server = createServer(async (req, res) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  const body = JSON.parse(Buffer.concat(chunks).toString())
-  requests.push({ path: req.url, authorization: req.headers.authorization, ...body })
-  if (req.headers.authorization !== 'Bearer fixture-api') {
+  const rawBody = Buffer.concat(chunks).toString()
+  const isMultipart = req.headers['content-type']?.startsWith('multipart/form-data;')
+  const body = isMultipart ? { multipart: rawBody } : JSON.parse(rawBody)
+  const authorization = req.headers.authorization
+  requests.push({ path: req.url, authorization, ...body })
+  const needsAuth = !req.url.startsWith('/public/')
+  if (authorization !== (needsAuth ? 'Bearer fixture-api' : undefined)) {
     res.writeHead(401, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ error: { message: 'Invalid key' } }))
     return
+  }
+  if (req.url.endsWith('/audio/transcriptions')) {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ text: 'Текст из WAV' }))
+  }
+  if (req.url.endsWith('/embeddings')) {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }))
+  }
+  if (body.messages?.[0]?.content?.[1]?.type === 'input_audio') {
+    res.setHeader('Content-Type', 'application/json')
+    return res.end(JSON.stringify({ choices: [{ message: { content: 'Текст из чата' } }] }))
+  }
+  if (body.model === 'completion-limit-model' && body.max_tokens) {
+    res.writeHead(400, { 'Content-Type': 'application/json' })
+    return res.end(JSON.stringify({ error: { param: 'max_tokens', message: 'Use max_completion_tokens instead' } }))
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   for (const content of respondToApi(body)) {
@@ -89,11 +112,13 @@ settingsStore.update({ provider: api, knowledgeBase: { enabled: false } })
 secretStore.init()
 interviewStore.init(historyPath)
 
-test('API check reports missing or rejected keys, successful replies and empty streams', async () => {
-  assert.throws(() => buildProvider(api), /API-ключ/)
-  secretStore.set(SECRET_KEYS.alltokensApiKey, 'bad-key')
+test('API check reports missing configuration, rejected keys, successful replies and empty streams', async () => {
+  assert.throws(() => buildProvider({ ...api, baseUrl: '' }), /URL API/)
+  assert.throws(() => buildProvider({ ...api, model: '' }), /ID модели/)
   assert.match((await buildProvider(api).test()).message, /401.*ключ/)
-  secretStore.set(SECRET_KEYS.alltokensApiKey, 'fixture-api')
+  secretStore.set(apiKeySecret(api.baseUrl), 'bad-key')
+  assert.match((await buildProvider(api).test()).message, /401.*ключ/)
+  secretStore.set(apiKeySecret(api.baseUrl), 'fixture-api')
   assert.equal((await buildProvider(api).test()).ok, true)
   respondToApi = () => []
   assert.deepEqual(await buildProvider(api).test(), {
@@ -197,6 +222,63 @@ test('custom API model IDs survive saving and switching providers', () => {
   settingsStore.init()
   assert.deepEqual(settingsStore.get().customApiModels, [model])
   assert.equal(settingsStore.get().provider.kind, 'oauth-chatgpt')
+  assert.deepEqual(settingsStore.get().apiConnection, { baseUrl: api.baseUrl, model })
+})
+
+test('another compatible endpoint works without sending the saved key', async () => {
+  respondToApi = () => ['Ответ API']
+  completeApiStream = true
+  const openApi = { ...api, baseUrl: api.baseUrl.replace('/v1', '/public/v1'), model: 'completion-limit-model' }
+  assert.equal((await buildProvider(openApi).test()).ok, true)
+  assert.equal(requests.at(-2).max_tokens, 128)
+  assert.equal(requests.at(-1).max_completion_tokens, 128)
+  assert.equal(requests.at(-1).authorization, undefined)
+})
+
+test('speech and embedding models use the configured endpoint while Codex answers', async () => {
+  const settings = settingsStore.get()
+  settingsStore.update({
+    provider: codex,
+    apiConnection: { baseUrl: `${api.baseUrl}/`, model: 'chat-model' },
+    stt: { ...settings.stt, apiFormat: 'transcriptions', apiModel: 'speech-model' },
+    knowledgeBase: { ...settings.knowledgeBase, embeddingModel: 'embedding-model' }
+  })
+  const speech = Buffer.from('wav fixture').toString('base64')
+  assert.equal(await transcribeCloud(speech, 'ru'), 'Текст из WAV')
+  assert.equal(requests.at(-1).path, '/v1/audio/transcriptions')
+  assert.match(requests.at(-1).multipart, /name="model"\r\n\r\nspeech-model/)
+  assert.match(requests.at(-1).multipart, /name="language"\r\n\r\nru/)
+  assert.match(requests.at(-1).multipart, /filename="speech.wav"/)
+  assert.equal(requests.at(-1).authorization, 'Bearer fixture-api')
+
+  settingsStore.update({ stt: { ...settingsStore.get().stt, apiFormat: 'chat-audio' } })
+  assert.equal(await transcribeCloud(speech, 'auto'), 'Текст из чата')
+  assert.equal(requests.at(-1).path, '/v1/chat/completions')
+  assert.equal(requests.at(-1).model, 'speech-model')
+  assert.equal(requests.at(-1).messages[0].content[1].input_audio.data, speech)
+
+  assert.deepEqual(await embedOne('тест', getEmbeddingConfig()), [1, 0])
+  assert.equal(requests.at(-1).path, '/v1/embeddings')
+  assert.equal(requests.at(-1).model, 'embedding-model')
+})
+
+test('old settings and saved key migrate without changing the saved endpoint', () => {
+  const legacyMode = 'cloud-legacy-gateway'
+  const oldKeyName = 'legacy-gateway.apiKey'
+  const keyFile = join(profile, 'secrets.json')
+  const savedKey = 'plain:' + Buffer.from('saved-key').toString('base64')
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({ provider: api, stt: { mode: legacyMode } }))
+  writeFileSync(keyFile, JSON.stringify({ [oldKeyName]: savedKey }))
+
+  settingsStore.init()
+  secretStore.init(settingsStore.legacyApiBaseUrl)
+  const settings = settingsStore.get()
+  assert.deepEqual(settings.apiConnection, { baseUrl: api.baseUrl, model: api.model })
+  assert.equal(settings.stt.mode, 'cloud-api')
+  assert.equal(settings.stt.apiFormat, 'chat-audio')
+  assert.equal(settings.stt.apiModel, api.model)
+  assert.equal(secretStore.get(apiKeySecret(api.baseUrl)), 'saved-key')
+  assert.deepEqual(JSON.parse(readFileSync(keyFile, 'utf8')), { [apiKeySecret(api.baseUrl)]: savedKey })
 })
 
 test('overlay keeps its taskbar tab hidden when focusability changes', () => {

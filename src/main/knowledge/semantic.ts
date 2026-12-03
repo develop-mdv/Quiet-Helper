@@ -3,7 +3,7 @@ import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync, rmSync, readdirSync } from 'fs'
 import { knowledgeStore } from './store'
 import { chunkText } from './chunk'
-import { embedTexts, currentEmbeddingModel } from './embeddings'
+import { embedTexts, type EmbeddingConfig } from './embeddings'
 
 /**
  * Семантический индекс: для каждого документа храним эмбеддинги его чанков в
@@ -16,6 +16,7 @@ interface EmbChunk {
   vector: number[]
 }
 interface EmbFile {
+  baseUrl: string
   model: string
   chars: number
   chunks: EmbChunk[]
@@ -53,8 +54,8 @@ function pruneOrphans(validIds: Set<string>): void {
  * Гарантирует свежие эмбеддинги для всех документов и возвращает все чанки с
  * векторами. Может выполнить сетевые запросы (индексация новых/изменённых документов).
  */
-export async function getIndexedChunks(): Promise<IndexedChunk[]> {
-  const model = currentEmbeddingModel()
+export async function getIndexedChunks(config: EmbeddingConfig): Promise<IndexedChunk[]> {
+  const { model, baseUrl } = config
   const docs = knowledgeStore.list()
   pruneOrphans(new Set(docs.map((d) => d.id)))
 
@@ -69,13 +70,13 @@ export async function getIndexedChunks(): Promise<IndexedChunk[]> {
         emb = null
       }
     }
-    // Пересчёт при отсутствии/смене модели/изменении текста.
-    if (!emb || emb.model !== model || emb.chars !== meta.chars) {
+    if (!emb || emb.baseUrl !== baseUrl || emb.model !== model || emb.chars !== meta.chars) {
       const text = knowledgeStore.getText(meta.id)
       const chunks = chunkText(text)
       if (chunks.length === 0) continue
-      const vectors = await embedTexts(chunks)
+      const vectors = await embedTexts(chunks, config)
       emb = {
+        baseUrl,
         model,
         chars: meta.chars,
         chunks: chunks.map((t, i) => ({ text: t, vector: vectors[i] ?? [] }))

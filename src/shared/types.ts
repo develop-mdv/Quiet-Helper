@@ -1,14 +1,13 @@
 // Общие типы, используемые в main / preload / renderer.
 
+export interface ApiConnection {
+  baseUrl: string
+  model: string
+}
+
 /** Активный LLM-провайдер и способ авторизации. */
 export type ProviderConfig =
-  | {
-      kind: 'apikey'
-      /** OpenAI-совместимый base URL. По умолчанию AllTokens. */
-      baseUrl: string
-      /** Идентификатор модели, например 'google/gemini-3.5-flash-lite'. */
-      model: string
-    }
+  | ({ kind: 'apikey' } & ApiConnection)
   | { kind: 'oauth-google'; model: string }
   | { kind: 'oauth-anthropic'; model: string }
   | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth'; reasoningEffort?: string }
@@ -24,7 +23,7 @@ export interface CodexModel {
 }
 
 /** Способ распознавания речи. */
-export type SttMode = 'local-whisper' | 'cloud-alltokens' | 'codex' | 'web-speech'
+export type SttMode = 'local-whisper' | 'cloud-api' | 'codex' | 'web-speech'
 
 export interface HotkeyMap {
   toggleOverlay: string
@@ -42,8 +41,6 @@ export interface HotkeyMap {
 
 export type KnowledgeSearchMode = 'lexical' | 'semantic' | 'hybrid'
 
-export const DEFAULT_EMBEDDING_MODEL = 'google/gemini-embedding-2'
-
 /** Метаданные документа базы знаний (сам текст хранится отдельным файлом). */
 export interface KnowledgeDocMeta {
   id: string
@@ -55,10 +52,13 @@ export interface KnowledgeDocMeta {
 
 export interface Settings {
   provider: ProviderConfig
+  apiConnection: ApiConnection
   customApiModels: string[]
   hotkeys: HotkeyMap
   stt: {
     mode: SttMode
+    apiFormat: 'transcriptions' | 'chat-audio'
+    apiModel: string
     whisperModel: string // 'base' | 'small' | 'medium' | 'large-v3-turbo' ...
     captureSystemAudio: boolean
     captureMicrophone: boolean
@@ -77,7 +77,7 @@ export interface Settings {
     enabled: boolean
     /** Тип поиска: лексический (BM25), семантический (эмбеддинги) или гибридный. */
     searchMode: KnowledgeSearchMode
-    /** Модель эмбеддингов (OpenAI-совместимая, через AllTokens). */
+    /** Идентификатор модели на настроенном API-эндпоинте. */
     embeddingModel: string
   }
   /** Пользователь подтвердил предупреждение о записи разговора. */
@@ -85,8 +85,6 @@ export interface Settings {
   onboardingComplete: boolean
 }
 
-export const DEFAULT_ALLTOKENS_BASE_URL = 'https://api.alltokens.ru/api/v1'
-export const DEFAULT_MODEL = 'google/gemini-3.5-flash-lite'
 export const DEFAULT_CODEX_MODEL = 'gpt-6.2-sol'
 
 export const DEFAULT_HOTKEYS: HotkeyMap = {
@@ -111,14 +109,13 @@ export const DEFAULT_SYSTEM_PROMPT =
 
 export const DEFAULT_SETTINGS: Settings = {
   customApiModels: [],
-  provider: {
-    kind: 'apikey',
-    baseUrl: DEFAULT_ALLTOKENS_BASE_URL,
-    model: DEFAULT_MODEL
-  },
+  apiConnection: { baseUrl: '', model: '' },
+  provider: { kind: 'apikey', baseUrl: '', model: '' },
   hotkeys: DEFAULT_HOTKEYS,
   stt: {
-    mode: 'cloud-alltokens',
+    mode: 'cloud-api',
+    apiFormat: 'transcriptions',
+    apiModel: '',
     whisperModel: 'base',
     captureSystemAudio: true,
     captureMicrophone: true,
@@ -134,7 +131,7 @@ export const DEFAULT_SETTINGS: Settings = {
   knowledgeBase: {
     enabled: true,
     searchMode: 'hybrid',
-    embeddingModel: DEFAULT_EMBEDDING_MODEL
+    embeddingModel: ''
   },
   consentAcknowledged: false,
   onboardingComplete: false

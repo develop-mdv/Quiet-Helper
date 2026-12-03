@@ -61,7 +61,7 @@ if (!gotLock) {
     app.setAppUserModelId('com.quiethelper.app')
 
     settingsStore.init()
-    secretStore.init()
+    secretStore.init(settingsStore.legacyApiBaseUrl)
     knowledgeStore.init()
     interviewStore.init(join(app.getPath('userData'), 'interviews.json'))
     configureMediaPermissions()

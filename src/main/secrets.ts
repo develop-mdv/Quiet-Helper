@@ -1,6 +1,7 @@
 import { app, safeStorage } from 'electron'
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs'
 import { join, dirname } from 'path'
+import { apiKeySecret } from '@shared/apiConnection'
 
 /**
  * Хранилище секретов (API-ключи, OAuth-токены) с шифрованием через safeStorage
@@ -11,7 +12,7 @@ class SecretStore {
   private filePath = ''
   private cache: Record<string, string> = {}
 
-  init(): void {
+  init(legacyApiBaseUrl = ''): void {
     this.filePath = join(app.getPath('userData'), 'secrets.json')
     try {
       if (existsSync(this.filePath)) {
@@ -21,11 +22,26 @@ class SecretStore {
       console.error('[secrets] load failed:', err)
       this.cache = {}
     }
+    const currentKey = apiKeySecret(legacyApiBaseUrl)
+    if (!currentKey) return
+
+    // Older profiles stored one API key under a provider-specific name.
+    const legacyKey = Object.keys(this.cache).find((key) => /^[\w-]+\.apiKey$/.test(key))
+    if (!legacyKey) return
+    this.cache[currentKey] ??= this.cache[legacyKey]
+    delete this.cache[legacyKey]
+    try {
+      this.persist()
+    } catch (err) {
+      console.error('[secrets] migration failed:', err)
+    }
   }
 
   private persist(): void {
     mkdirSync(dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify(this.cache), 'utf-8')
+    const temporaryPath = `${this.filePath}.tmp`
+    writeFileSync(temporaryPath, JSON.stringify(this.cache), 'utf-8')
+    renameSync(temporaryPath, this.filePath)
   }
 
   set(key: string, value: string): void {
@@ -63,11 +79,3 @@ class SecretStore {
 }
 
 export const secretStore = new SecretStore()
-
-// Ключи секретов
-export const SECRET_KEYS = {
-  alltokensApiKey: 'alltokens.apiKey',
-  googleOAuth: 'oauth.google',
-  anthropicOAuth: 'oauth.anthropic',
-  chatgptOAuth: 'oauth.chatgpt'
-} as const

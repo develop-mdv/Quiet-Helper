@@ -3,22 +3,20 @@ import type { LLMProvider, ProviderTestResult, StreamChatParams } from './provid
 import { toOpenAiMessages } from './provider'
 import { apiErrorStatus, runApiRequest } from '../apiRequest'
 
-/**
- * OpenAI-совместимый клиент. По умолчанию указывает на AllTokens
- * (https://api.alltokens.ru/api/v1), но подходит для любого OpenAI-совместимого
- * эндпоинта (OpenAI, OpenRouter и т.п.).
- */
+/** Клиент для OpenAI-совместимого /chat/completions. */
 export class OpenAiCompatProvider implements LLMProvider {
-  readonly name: string
+  readonly name = 'OpenAI-совместимый API'
   private client: OpenAI
   private defaultModel: string
 
-  constructor(opts: { baseUrl: string; apiKey: string; model: string; name?: string }) {
-    this.name = opts.name ?? 'AllTokens'
+  constructor(opts: { baseUrl: string; apiKey?: string; model: string }) {
     this.defaultModel = opts.model.trim()
     this.client = new OpenAI({
-      apiKey: opts.apiKey,
+      apiKey: opts.apiKey ?? '',
       baseURL: opts.baseUrl,
+      organization: null,
+      project: null,
+      defaultHeaders: opts.apiKey ? undefined : { Authorization: null },
       // Retries are coordinated process-wide so all API-key consumers share
       // the same concurrency limit and Retry-After pause.
       maxRetries: 0,
@@ -30,17 +28,21 @@ export class OpenAiCompatProvider implements LLMProvider {
     let emitted = false
     await runApiRequest(
       async () => {
-        const stream = await this.client.chat.completions.create(
-          {
-            model: params.model.trim() || this.defaultModel,
-            messages: toOpenAiMessages(params.messages) as never,
-            // Без явного лимита AllTokens может зарезервировать слишком большую
-            // потенциальную стоимость и вернуть 429 даже для короткого ответа.
-            max_tokens: params.maxTokens ?? 1600,
-            stream: true
-          },
-          { signal: params.signal }
-        )
+        const request = {
+          model: params.model.trim() || this.defaultModel,
+          messages: toOpenAiMessages(params.messages) as never,
+          stream: true as const
+        }
+        const options = { signal: params.signal }
+        const tokenLimit = params.maxTokens ?? 1600
+        const stream = await this.client.chat.completions.create({ ...request, max_tokens: tokenLimit }, options)
+          .catch((error: unknown) => {
+            if (error instanceof OpenAI.BadRequestError &&
+                (error.param === 'max_tokens' || error.message.includes('max_completion_tokens'))) {
+              return this.client.chat.completions.create({ ...request, max_completion_tokens: tokenLimit }, options)
+            }
+            throw error
+          })
 
         let finished = false
         for await (const chunk of stream) {

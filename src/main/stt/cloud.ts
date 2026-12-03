@@ -1,38 +1,41 @@
-import { secretStore, SECRET_KEYS } from '../secrets'
+import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
+import { secretStore } from '../secrets'
 import { settingsStore } from '../settingsStore'
-import { DEFAULT_ALLTOKENS_BASE_URL, DEFAULT_MODEL } from '@shared/types'
 import { apiErrorFromResponse, runApiRequest } from '../apiRequest'
 
-/**
- * Облачная транскрибация через мультимодальную модель AllTokens.
- * Отдельного /audio/transcriptions у AllTokens нет — отправляем аудио как
- * input_audio в chat/completions и просим расшифровать дословно.
- */
 export async function transcribeCloud(wavBase64: string, language: string): Promise<string> {
-  const apiKey = secretStore.get(SECRET_KEYS.alltokensApiKey)?.trim()
-  if (!apiKey) {
-    throw new Error('Для облачного распознавания речи нужен API-ключ. Введите его в настройках.')
+  const { apiConnection, stt } = settingsStore.get()
+  const baseUrl = normalizeApiBaseUrl(apiConnection.baseUrl)
+  const model = stt.apiModel.trim()
+  if (!baseUrl || !model) {
+    throw new Error('Укажите базовый URL API и ID модели для облачного распознавания в настройках.')
   }
-  const provider = settingsStore.get().provider
-  const baseUrl = provider.kind === 'apikey' ? provider.baseUrl.trim().replace(/\/+$/, '') : DEFAULT_ALLTOKENS_BASE_URL
-  // Ответы могут идти через Claude/Grok или OAuth, но они не обязаны принимать
-  // input_audio. Для STT всегда используем проверенную мультимодальную Gemini.
-  const model = DEFAULT_MODEL
+  const apiKey = secretStore.get(apiKeySecret(baseUrl))?.trim()
+  const auth = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined
+  const lang = language && language !== 'auto' ? language : ''
 
-  const langHint =
-    language && language !== 'auto' ? ` Язык аудио: ${language}.` : ''
+  if (stt.apiFormat === 'transcriptions') {
+    const form = new FormData()
+    form.set('model', model)
+    form.set('file', new Blob([Uint8Array.from(Buffer.from(wavBase64, 'base64'))], { type: 'audio/wav' }), 'speech.wav')
+    if (lang) form.set('language', lang)
+    return runApiRequest(async () => {
+      const res = await fetch(`${baseUrl}/audio/transcriptions`, { method: 'POST', headers: auth, body: form })
+      if (!res.ok) throw await apiErrorFromResponse(res, 'Облако (API)')
+      const { text } = (await res.json()) as { text?: string }
+      return text?.trim() ?? ''
+    })
+  }
 
   const json = await runApiRequest(async () => {
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${apiKey}`,
+        ...auth,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
         model,
-        // 15-секундному аудиосегменту этого достаточно; явный лимит не даёт
-        // AllTokens резервировать баланс как для длинной генерации.
         max_tokens: 192,
         messages: [
           {
@@ -42,7 +45,7 @@ export async function transcribeCloud(wavBase64: string, language: string): Prom
                 type: 'text',
                 text:
                   'Расшифруй речь на аудио дословно. Верни только текст без комментариев.' +
-                  langHint
+                  (lang ? ` Язык аудио: ${lang}.` : '')
               },
               {
                 type: 'input_audio',

@@ -1,7 +1,7 @@
 import { settingsStore } from '../settingsStore'
 import { knowledgeStore } from './store'
 import { chunkText, tokenize } from './chunk'
-import { isEmbeddingConfigured, embedOne, cosine } from './embeddings'
+import { getEmbeddingConfig, embedOne, cosine, type EmbeddingConfig } from './embeddings'
 import { getIndexedChunks } from './semantic'
 import type { KnowledgeDocMeta } from '@shared/types'
 
@@ -85,10 +85,10 @@ function lexicalContext(
 }
 
 /** Семантический (эмбеддинги) или гибридный (эмбеддинги + BM25) поиск. */
-async function semanticContext(query: string, hybrid: boolean): Promise<KnowledgeContext | null> {
-  const chunks = await getIndexedChunks()
+async function semanticContext(query: string, hybrid: boolean, config: EmbeddingConfig): Promise<KnowledgeContext | null> {
+  const chunks = await getIndexedChunks(config)
   if (chunks.length === 0) return null
-  const qvec = await embedOne(query)
+  const qvec = await embedOne(query, config)
   if (qvec.length === 0) return null
 
   const sem = chunks.map((c) => cosine(qvec, c.vector))
@@ -118,8 +118,8 @@ async function semanticContext(query: string, hybrid: boolean): Promise<Knowledg
 /**
  * Собирает контекст из базы знаний под запрос.
  * - Маленькую базу подаёт целиком.
- * - Крупную — ищет по режиму (lexical / semantic / hybrid). Семантика требует ключа
- *   AllTokens; без него — фолбэк на лексический. Если релевантного нет — null (обычный ответ).
+ * - Крупную — ищет по режиму (lexical / semantic / hybrid). Для семантики
+ *   нужны URL API и модель эмбеддингов. Без них используется лексический поиск.
  */
 export async function buildKnowledgeContext(query: string): Promise<KnowledgeContext | null> {
   const kb = settingsStore.get().knowledgeBase
@@ -138,15 +138,11 @@ export async function buildKnowledgeContext(query: string): Promise<KnowledgeCon
   // Без текстового запроса (например, вопрос только с картинки) искать нечего.
   if (!query.trim()) return null
 
-  let mode = kb.searchMode
-  if ((mode === 'semantic' || mode === 'hybrid') && !isEmbeddingConfigured()) {
-    mode = 'lexical' // фолбэк без ключа AllTokens
-  }
-
-  if (mode === 'lexical') return lexicalContext(docs, query)
+  const config = kb.searchMode === 'lexical' ? null : getEmbeddingConfig()
+  if (!config) return lexicalContext(docs, query)
 
   try {
-    return await semanticContext(query, mode === 'hybrid')
+    return await semanticContext(query, kb.searchMode === 'hybrid', config)
   } catch (err) {
     console.error('[kb] семантический поиск не удался, фолбэк на лексический:', err)
     return lexicalContext(docs, query)

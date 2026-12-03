@@ -15,7 +15,7 @@ export interface ProviderTestResult {
 }
 
 /**
- * Единый интерфейс LLM-провайдера. Реализации: AllTokens (API-ключ),
+ * Единый интерфейс LLM-провайдера. Реализации: OpenAI-совместимый API,
  * OAuth Google/Anthropic, ChatGPT через Codex.
  */
 export interface LLMProvider {

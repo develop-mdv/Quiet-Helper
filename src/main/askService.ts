@@ -3,7 +3,7 @@ import type { AskOptions, ChatImage, ChatMessage, StreamEvent } from '@shared/ty
 import { settingsStore } from './settingsStore'
 import { buildProvider } from './llm/router'
 import { transcriptBuffer } from './transcriptBuffer'
-import { describeError } from './llm/alltokens'
+import { describeError } from './llm/openai-compatible'
 import { buildKnowledgeContext } from './knowledge/retrieve'
 import { interviewStore } from './interviewStore'
 import type { LLMProvider } from './llm/provider'

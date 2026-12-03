@@ -21,7 +21,7 @@ export async function transcribe(wavBase64: string): Promise<string> {
     case 'codex':
       // Встроенный ASR Codex (whisper-1) по подписке ChatGPT.
       return transcribeCodex(wavBase64, lang)
-    case 'cloud-alltokens':
+    case 'cloud-api':
       return transcribeCloud(wavBase64, lang)
     case 'web-speech':
       // web-speech обрабатывается в рендерере; сюда не должно приходить.
