@@ -8,6 +8,7 @@ import { registerHotkeys, watchHotkeys, unregisterHotkeys } from './hotkeys'
 import { commands } from './commands'
 import { knowledgeStore } from './knowledge/store'
 import { interviewStore } from './interviewStore'
+import { askService } from './askService'
 
 let tray: Tray | null = null
 
@@ -64,6 +65,15 @@ if (!gotLock) {
     secretStore.init(settingsStore.legacyApiBaseUrl)
     knowledgeStore.init()
     interviewStore.init(join(app.getPath('userData'), 'interviews.json'))
+    app.once('will-quit', () => {
+      unregisterHotkeys()
+      askService.cancelAll()
+      try {
+        interviewStore.start()
+      } catch (error) {
+        console.error('[interview] failed to archive on quit:', error)
+      }
+    })
     configureMediaPermissions()
     registerIpc()
 
@@ -85,9 +95,5 @@ if (!gotLock) {
   // Приложение живёт в трее — не выходим при закрытии всех окон.
   app.on('window-all-closed', () => {
     // no-op на Windows: остаёмся в трее
-  })
-
-  app.on('will-quit', () => {
-    unregisterHotkeys()
   })
 }

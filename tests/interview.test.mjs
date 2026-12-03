@@ -144,10 +144,8 @@ test('queued follow-ups carry SQL context, persist on disk and survive a provide
   ])
   assert.equal(events.filter(({ type }) => type === 'done').length, 2)
 
-  const reopened = new InterviewStore()
-  reopened.init(historyPath)
-  assert.deepEqual(reopened.history().current.turns.map(({ question }) => question), [question, followUp])
-  interviewStore.init(historyPath)
+  const saved = JSON.parse(readFileSync(historyPath, 'utf8'))
+  assert.deepEqual(saved.current.turns.map(({ question }) => question), [question, followUp])
 
   const codexRequests = []
   let endEvent = 'response.completed'
@@ -187,6 +185,32 @@ test('queued follow-ups carry SQL context, persist on disk and survive a provide
   settingsStore.update({ provider: api })
   await askService.ask({ prompt: 'Что такое генератор в Python?' }, () => {})
   assert.deepEqual(requests.at(-1).messages.map(({ role }) => role), ['system', 'user'])
+})
+
+test('each launch opens a fresh interview and restores the previous one only in the archive', () => {
+  for (const quitNormally of [true, false]) {
+    const file = join(profile, `interviews-reopen-${quitNormally}.json`)
+    const firstLaunch = new InterviewStore()
+    firstLaunch.init(file)
+    const previous = firstLaunch.history().current
+    const turn = { id: 'answered-question', question: 'Что такое SQL?', answer: 'Язык запросов.' }
+    firstLaunch.append(previous.id, turn)
+    if (quitNormally) {
+      firstLaunch.start()
+      assert.equal(JSON.parse(readFileSync(file, 'utf8')).archived[0].id, previous.id)
+    }
+
+    const nextLaunch = new InterviewStore()
+    nextLaunch.init(file)
+    assert.notEqual(nextLaunch.currentId, previous.id)
+    assert.deepEqual(nextLaunch.context(), [])
+    assert.deepEqual(nextLaunch.history().archived, [{ ...previous, turns: [turn] }])
+
+    nextLaunch.start()
+    nextLaunch.init(file)
+    assert.deepEqual(nextLaunch.history().archived, [{ ...previous, turns: [turn] }])
+    assert.deepEqual(nextLaunch.history().current.turns, [])
+  }
 })
 
 test('audio and screen prompts are listed by question and canceled turns never enter history', async () => {

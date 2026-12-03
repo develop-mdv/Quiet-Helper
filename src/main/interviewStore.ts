@@ -24,12 +24,18 @@ export class InterviewStore {
     this.loadError = false
     this.state = { current: newInterview(), archived: [] }
     try {
-      this.state = JSON.parse(readFileSync(filePath, 'utf8')) as InterviewHistory
-      this.loadError = !Array.isArray(this.state?.current?.turns) || !Array.isArray(this.state?.archived)
+      const saved = JSON.parse(readFileSync(filePath, 'utf8')) as InterviewHistory
+      if (!Array.isArray(saved?.current?.turns) || !Array.isArray(saved?.archived)) {
+        this.loadError = true
+        return
+      }
+      // A completed answer is saved immediately, even if the app later exits unexpectedly.
+      this.state.archived = saved.current.turns.length
+        ? [saved.current, ...saved.archived]
+        : saved.archived
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.loadError = true
     }
-    if (this.loadError) this.state = { current: newInterview(), archived: [] }
   }
 
   get currentId(): string {
