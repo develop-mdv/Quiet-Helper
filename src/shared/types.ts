@@ -80,8 +80,6 @@ export interface Settings {
     embeddingModel: string
     customEmbeddingModels: string[]
   }
-  /** Пользователь подтвердил предупреждение о записи разговора. */
-  consentAcknowledged: boolean
   onboardingComplete: boolean
 }
 
@@ -134,7 +132,6 @@ export const DEFAULT_SETTINGS: Settings = {
     embeddingModel: '',
     customEmbeddingModels: []
   },
-  consentAcknowledged: false,
   onboardingComplete: false
 }
 

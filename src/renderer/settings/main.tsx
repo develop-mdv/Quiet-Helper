@@ -219,7 +219,6 @@ function SettingsApp(): JSX.Element {
       stt: settings.stt,
       behavior: settings.behavior,
       knowledgeBase: settings.knowledgeBase,
-      consentAcknowledged: settings.consentAcknowledged,
       ...(markOnboarded ? { onboardingComplete: true } : {})
     })
     setSaved(true)
@@ -738,7 +737,7 @@ function SettingsApp(): JSX.Element {
         </div>
       </div>
 
-      {/* Согласие */}
+      {/* Предупреждение */}
       <div className="section">
         <h2>Приватность и ответственность</h2>
         <div className="warn-box">
@@ -747,14 +746,6 @@ function SettingsApp(): JSX.Element {
           допустимо. Стелс-режим скрывает окно от программного захвата экрана, но не от
           физической камеры.
         </div>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={settings.consentAcknowledged}
-            onChange={(e) => patch({ consentAcknowledged: e.target.checked })}
-          />
-          Я понимаю и принимаю ответственность за использование
-        </label>
       </div>
 
       <div className="actions">
