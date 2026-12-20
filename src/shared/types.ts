@@ -8,8 +8,6 @@ export interface ApiConnection {
 /** Активный LLM-провайдер и способ авторизации. */
 export type ProviderConfig =
   | ({ kind: 'apikey' } & ApiConnection)
-  | { kind: 'oauth-google'; model: string }
-  | { kind: 'oauth-anthropic'; model: string }
   | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth'; reasoningEffort?: string }
 
 export type ProviderKind = ProviderConfig['kind']
@@ -59,6 +57,7 @@ export interface Settings {
     mode: SttMode
     apiFormat: 'transcriptions' | 'chat-audio'
     apiModel: string
+    customApiModels: string[]
     whisperModel: string // 'base' | 'small' | 'medium' | 'large-v3-turbo' ...
     captureSystemAudio: boolean
     captureMicrophone: boolean
@@ -79,6 +78,7 @@ export interface Settings {
     searchMode: KnowledgeSearchMode
     /** Идентификатор модели на настроенном API-эндпоинте. */
     embeddingModel: string
+    customEmbeddingModels: string[]
   }
   /** Пользователь подтвердил предупреждение о записи разговора. */
   consentAcknowledged: boolean
@@ -116,6 +116,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mode: 'cloud-api',
     apiFormat: 'transcriptions',
     apiModel: '',
+    customApiModels: [],
     whisperModel: 'base',
     captureSystemAudio: true,
     captureMicrophone: true,
@@ -131,7 +132,8 @@ export const DEFAULT_SETTINGS: Settings = {
   knowledgeBase: {
     enabled: true,
     searchMode: 'hybrid',
-    embeddingModel: ''
+    embeddingModel: '',
+    customEmbeddingModels: []
   },
   consentAcknowledged: false,
   onboardingComplete: false

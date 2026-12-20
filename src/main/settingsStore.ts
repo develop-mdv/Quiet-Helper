@@ -23,6 +23,12 @@ class SettingsStore {
     try {
       if (existsSync(this.filePath)) {
         const raw = JSON.parse(readFileSync(this.filePath, 'utf-8')) as Partial<Settings>
+        // Removed OAuth entries were placeholders. Keep any separately saved API
+        // connection, but reopen setup rather than treating it as authorized.
+        if (raw.provider && raw.provider.kind !== 'apikey' && raw.provider.kind !== 'oauth-chatgpt') {
+          raw.provider = { kind: 'apikey', ...(raw.apiConnection ?? DEFAULT_SETTINGS.apiConnection) }
+          raw.onboardingComplete = false
+        }
         if (!raw.apiConnection && raw.provider?.kind === 'apikey') {
           this.legacyApiBaseUrl = raw.provider.baseUrl
         }
@@ -48,15 +54,24 @@ class SettingsStore {
     const apiConnection = saved.apiConnection ?? (saved.provider?.kind === 'apikey'
       ? { baseUrl: saved.provider.baseUrl, model: saved.provider.model }
       : base.apiConnection)
+    const stt = { ...base.stt, ...(saved.stt ?? {}) }
+    const knowledgeBase = { ...base.knowledgeBase, ...(saved.knowledgeBase ?? {}) }
+    stt.apiModel = typeof stt.apiModel === 'string' ? stt.apiModel.trim() : ''
+    knowledgeBase.embeddingModel = typeof knowledgeBase.embeddingModel === 'string' ? knowledgeBase.embeddingModel.trim() : ''
+    // Preserve selected IDs from profiles created before the lists existed.
+    const normalizeModels = (list: string[], selected: string): string[] =>
+      [...new Set([...(Array.isArray(list) ? list : []), selected]
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim()).filter(Boolean))]
     return {
       ...base,
       ...saved,
       apiConnection,
       provider: provider.kind === 'apikey' ? { kind: 'apikey', ...apiConnection } : { ...provider },
       hotkeys: { ...base.hotkeys, ...(saved.hotkeys ?? {}) },
-      stt: { ...base.stt, ...(saved.stt ?? {}) },
+      stt: { ...stt, customApiModels: normalizeModels(stt.customApiModels, stt.apiModel) },
       behavior: { ...base.behavior, ...(saved.behavior ?? {}) },
-      knowledgeBase: { ...base.knowledgeBase, ...(saved.knowledgeBase ?? {}) }
+      knowledgeBase: { ...knowledgeBase, customEmbeddingModels: normalizeModels(knowledgeBase.customEmbeddingModels, knowledgeBase.embeddingModel) }
     }
   }
 

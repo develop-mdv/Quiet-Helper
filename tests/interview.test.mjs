@@ -249,6 +249,58 @@ test('custom API model IDs survive saving and switching providers', () => {
   assert.deepEqual(settingsStore.get().apiConnection, { baseUrl: api.baseUrl, model })
 })
 
+test('speech and embedding model lists migrate, persist independently and support deletion', () => {
+  const snapshot = settingsStore.get()
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+    ...snapshot,
+    provider: codex,
+    stt: { ...snapshot.stt, apiModel: 'old-stt', customApiModels: undefined },
+    knowledgeBase: { ...snapshot.knowledgeBase, embeddingModel: 'old-embedding', customEmbeddingModels: undefined }
+  }))
+  settingsStore.init()
+  let settings = settingsStore.get()
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt'])
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding'])
+  settingsStore.update({
+    stt: { ...settings.stt, apiModel: 'new-stt', customApiModels: ['old-stt', 'new-stt', 'new-stt'] },
+    knowledgeBase: { ...settings.knowledgeBase, embeddingModel: 'new-embedding', customEmbeddingModels: ['old-embedding', 'new-embedding'] }
+  })
+  settingsStore.init()
+  settings = settingsStore.get()
+  assert.equal(settings.provider.kind, 'oauth-chatgpt')
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt', 'new-stt'])
+  assert.equal(settings.stt.apiModel, 'new-stt')
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding', 'new-embedding'])
+  assert.equal(settings.knowledgeBase.embeddingModel, 'new-embedding')
+  settingsStore.update({
+    stt: { ...settings.stt, apiModel: '', customApiModels: ['old-stt'] },
+    knowledgeBase: { ...settings.knowledgeBase, embeddingModel: '', customEmbeddingModels: ['old-embedding'] }
+  })
+  settingsStore.init()
+  settings = settingsStore.get()
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt'])
+  assert.equal(settings.stt.apiModel, '')
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding'])
+  assert.equal(settings.knowledgeBase.embeddingModel, '')
+  settingsStore.update(snapshot)
+})
+
+test('old unavailable OAuth choices return to API setup without losing the configured endpoint', () => {
+  const snapshot = settingsStore.get()
+  for (const kind of ['oauth-google', 'oauth-anthropic']) {
+    writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+      provider: { kind, model: 'old-placeholder' },
+      apiConnection: { baseUrl: api.baseUrl, model: api.model },
+      onboardingComplete: true
+    }))
+    settingsStore.init()
+    assert.equal(settingsStore.get().provider.kind, 'apikey')
+    assert.deepEqual(settingsStore.get().apiConnection, { baseUrl: api.baseUrl, model: api.model })
+    assert.equal(settingsStore.get().onboardingComplete, false)
+  }
+  settingsStore.update(snapshot)
+})
+
 test('another compatible endpoint works without sending the saved key', async () => {
   respondToApi = () => ['Ответ API']
   completeApiStream = true

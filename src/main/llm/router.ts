@@ -2,8 +2,6 @@ import type { ProviderConfig } from '@shared/types'
 import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
 import type { LLMProvider } from './provider'
 import { OpenAiCompatProvider } from './openai-compatible'
-import { GoogleOAuthProvider } from './oauth/google'
-import { AnthropicOAuthProvider } from './oauth/anthropic'
 import { ChatGptCodexProvider } from './oauth/chatgpt-codex'
 import { secretStore } from '../secrets'
 
@@ -22,10 +20,6 @@ export function buildProvider(config: ProviderConfig): LLMProvider {
         model: config.model
       })
     }
-    case 'oauth-google':
-      return new GoogleOAuthProvider({ model: config.model })
-    case 'oauth-anthropic':
-      return new AnthropicOAuthProvider({ model: config.model })
     case 'oauth-chatgpt':
       return new ChatGptCodexProvider(config)
     default: {
