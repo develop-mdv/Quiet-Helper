@@ -21,7 +21,8 @@ export interface CodexModel {
 }
 
 /** Способ распознавания речи. */
-export type SttMode = 'local-whisper' | 'cloud-api' | 'codex' | 'web-speech'
+// 'unconfigured' prevents legacy local profiles from silently sending audio to a cloud provider.
+export type SttMode = 'cloud-api' | 'codex' | 'unconfigured'
 
 export interface HotkeyMap {
   toggleOverlay: string
@@ -58,7 +59,6 @@ export interface Settings {
     apiFormat: 'transcriptions' | 'chat-audio'
     apiModel: string
     customApiModels: string[]
-    whisperModel: string // 'base' | 'small' | 'medium' | 'large-v3-turbo' ...
     captureSystemAudio: boolean
     captureMicrophone: boolean
     language: string // 'auto' | 'ru' | 'en' ...
@@ -117,7 +117,6 @@ export const DEFAULT_SETTINGS: Settings = {
     apiFormat: 'transcriptions',
     apiModel: '',
     customApiModels: [],
-    whisperModel: 'base',
     captureSystemAudio: true,
     captureMicrophone: true,
     language: 'auto'

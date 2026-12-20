@@ -55,6 +55,9 @@ class SettingsStore {
       ? { baseUrl: saved.provider.baseUrl, model: saved.provider.model }
       : base.apiConnection)
     const stt = { ...base.stt, ...(saved.stt ?? {}) }
+    // A profile that used the removed local engine must deliberately choose
+    // a network STT mode before any audio is captured or transmitted.
+    if (stt.mode !== 'cloud-api' && stt.mode !== 'codex') stt.mode = 'unconfigured'
     const knowledgeBase = { ...base.knowledgeBase, ...(saved.knowledgeBase ?? {}) }
     stt.apiModel = typeof stt.apiModel === 'string' ? stt.apiModel.trim() : ''
     knowledgeBase.embeddingModel = typeof knowledgeBase.embeddingModel === 'string' ? knowledgeBase.embeddingModel.trim() : ''

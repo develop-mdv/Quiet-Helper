@@ -34,11 +34,9 @@ function effortLabel(effort: string): string {
   return EFFORT_LABELS.get(effort) ?? effort
 }
 
-const STT_LABELS: Record<SttMode, string> = {
-  'local-whisper': 'Локальный Whisper',
+const STT_LABELS: Record<Exclude<SttMode, 'unconfigured'>, string> = {
   'cloud-api': 'Облако (API)',
-  codex: 'Codex (подписка ChatGPT)',
-  'web-speech': 'Web Speech (мик)'
+  codex: 'Codex (подписка ChatGPT)'
 }
 
 interface SavedModelSelectProps {
@@ -449,7 +447,7 @@ function SettingsApp(): JSX.Element {
         <div className="field">
           <label>Движок распознавания</label>
           <div className="pill-group">
-            {(['local-whisper', 'codex', 'cloud-api'] as SttMode[]).map((m) => (
+            {(['codex', 'cloud-api'] as const).map((m) => (
               <div
                 key={m}
                 className={`pill ${settings.stt.mode === m ? 'active' : ''}`}
@@ -460,17 +458,21 @@ function SettingsApp(): JSX.Element {
             ))}
           </div>
           <div className="hint">
-            <b>Локальный Whisper</b> — офлайн и бесплатно, требует установки модели.{' '}
             <b>Codex</b> — по вашей подписке ChatGPT (whisper-1), нужен <code>codex login</code>.{' '}
-            <b>Облако (API)</b> — распознавание через настроенный API. Этот режим также включается,
-            если локальный Whisper не установлен.
-            {provider.kind === 'oauth-chatgpt' && settings.stt.mode !== 'codex' && (
+            <b>Облако (API)</b> — распознавание через настроенный API. Аудио передаётся выбранному сервису.
+            {provider.kind === 'oauth-chatgpt' && settings.stt.mode === 'cloud-api' && (
               <> Для API временно выберите «OpenAI-совместимый API» в разделе «Модель и доступ»,
                 настройте URL и ключ (при необходимости), вернитесь к Codex и нажмите «Сохранить».</>
             )}
           </div>
         </div>
-        {settings.stt.mode !== 'codex' && (
+        {settings.stt.mode === 'unconfigured' && (
+          <div className="warn-box">
+            Прежний движок больше недоступен. Выберите Codex или Облако (API) и сохраните настройки,
+            чтобы включить слушание. Автоматической отправки аудио в облако не будет.
+          </div>
+        )}
+        {settings.stt.mode === 'cloud-api' && (
           <div className="row model-row">
             <div className="field">
               <label htmlFor="speech-api-model">ID модели распознавания через API</label>
@@ -498,33 +500,18 @@ function SettingsApp(): JSX.Element {
             </div>
           </div>
         )}
-        <div className="row">
-          <div className="field">
-            <label>Модель Whisper</label>
-            <select
-              value={settings.stt.whisperModel}
-              onChange={(e) => patch({ stt: { ...settings.stt, whisperModel: e.target.value } })}
-            >
-              {['base', 'small', 'medium', 'large-v3-turbo'].map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Язык</label>
-            <select
-              value={settings.stt.language}
-              onChange={(e) => patch({ stt: { ...settings.stt, language: e.target.value } })}
-            >
-              {['auto', 'ru', 'en'].map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field">
+          <label>Язык</label>
+          <select
+            value={settings.stt.language}
+            onChange={(e) => patch({ stt: { ...settings.stt, language: e.target.value } })}
+          >
+            {['auto', 'ru', 'en'].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
         </div>
         <label className="check">
           <input

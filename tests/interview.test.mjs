@@ -392,3 +392,20 @@ test('legacy custom OAuth source is normalized to Codex CLI without losing API s
     settingsStore.update(snapshot)
   }
 })
+
+test('removed local STT requires explicit selection and does not send audio to the cloud', async () => {
+  const snapshot = settingsStore.get()
+  const { transcribe } = await import('../src/main/stt/index.ts')
+  try {
+    writeFileSync(join(profile, 'settings.json'), JSON.stringify({ ...snapshot, stt: { ...snapshot.stt, mode: 'local-whisper' } }))
+    settingsStore.init()
+    assert.equal(settingsStore.get().stt.mode, 'unconfigured')
+    const before = requests.length
+    await assert.rejects(transcribe('AA=='), /Выберите движок распознавания/)
+    assert.equal(requests.length, before)
+    settingsStore.update({ stt: { ...settingsStore.get().stt, mode: 'cloud-api' } })
+    assert.equal(settingsStore.get().stt.mode, 'cloud-api')
+  } finally {
+    settingsStore.update(snapshot)
+  }
+})
