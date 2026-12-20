@@ -378,3 +378,17 @@ test('overlay keeps its taskbar tab hidden when focusability changes', () => {
     assert.equal(skipTaskbar, true)
   }
 })
+
+test('legacy custom OAuth source is normalized to Codex CLI without losing API settings', () => {
+  const snapshot = settingsStore.get()
+  try {
+    settingsStore.update({ provider: { ...codex, source: 'own-oauth', reasoningEffort: 'high' } })
+    assert.deepEqual(settingsStore.get().provider, { ...codex, reasoningEffort: 'high' })
+    assert.deepEqual(settingsStore.get().apiConnection, snapshot.apiConnection)
+    settingsStore.init()
+    assert.equal(settingsStore.get().provider.source, 'codex-cli')
+    assert.deepEqual(settingsStore.get().apiConnection, snapshot.apiConnection)
+  } finally {
+    settingsStore.update(snapshot)
+  }
+})

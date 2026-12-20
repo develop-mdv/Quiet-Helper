@@ -67,7 +67,7 @@ class SettingsStore {
       ...base,
       ...saved,
       apiConnection,
-      provider: provider.kind === 'apikey' ? { kind: 'apikey', ...apiConnection } : { ...provider },
+      provider: provider.kind === 'apikey' ? { kind: 'apikey', ...apiConnection } : { ...provider, source: 'codex-cli' },
       hotkeys: { ...base.hotkeys, ...(saved.hotkeys ?? {}) },
       stt: { ...stt, customApiModels: normalizeModels(stt.customApiModels, stt.apiModel) },
       behavior: { ...base.behavior, ...(saved.behavior ?? {}) },

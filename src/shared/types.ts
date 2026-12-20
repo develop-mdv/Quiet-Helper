@@ -8,7 +8,7 @@ export interface ApiConnection {
 /** Активный LLM-провайдер и способ авторизации. */
 export type ProviderConfig =
   | ({ kind: 'apikey' } & ApiConnection)
-  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth'; reasoningEffort?: string }
+  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli'; reasoningEffort?: string }
 
 export type ProviderKind = ProviderConfig['kind']
 

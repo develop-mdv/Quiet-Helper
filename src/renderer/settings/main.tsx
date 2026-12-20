@@ -99,6 +99,7 @@ function SavedModelSelect({ id, value, models, onChange }: SavedModelSelectProps
 function SettingsApp(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [apiKey, setApiKey] = useState('')
+  const [previousCodex, setPreviousCodex] = useState<Extract<ProviderConfig, { kind: 'oauth-chatgpt' }> | null>(null)
   const [hasKey, setHasKey] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
@@ -189,9 +190,10 @@ function SettingsApp(): JSX.Element {
     if (provider.kind === kind) return
     let next: ProviderConfig
     if (kind === 'apikey') {
+      if (provider.kind === 'oauth-chatgpt') setPreviousCodex(provider)
       next = { kind, ...settings.apiConnection }
     } else {
-      next = { kind, model: '', source: 'codex-cli' }
+      next = previousCodex ?? { kind, model: '', source: 'codex-cli' }
     }
     setSettings({ ...settings, provider: next })
     setTest(null)
@@ -310,35 +312,39 @@ function SettingsApp(): JSX.Element {
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor="api-base-url">Базовый URL OpenAI-совместимого API</label>
-          <input
-            id="api-base-url"
-            type="text"
-            placeholder="https://example.com/v1"
-            value={settings.apiConnection.baseUrl}
-            onChange={(e) => patch({ apiConnection: { ...settings.apiConnection, baseUrl: e.target.value } })}
-          />
-          <div className="hint">Используется для ответов через API, облачного распознавания речи и эмбеддингов.</div>
-        </div>
-        <div className="field">
-          <label htmlFor="api-key">API-ключ {hasKey && '· сохранён для этого URL'}</label>
-          <div className="row">
-            <input
-              id="api-key"
-              type="password"
-              placeholder={hasKey ? '••••••••' : 'Если требуется эндпоинтом'}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-            {hasKey && (
-              <button className="btn" onClick={async () => {
-                await window.api.clearSecret(apiSecretId)
-                setHasKey(false)
-              }}>Удалить ключ</button>
-            )}
-          </div>
-        </div>
+        {provider.kind === 'apikey' && (
+          <>
+            <div className="field">
+              <label htmlFor="api-base-url">Базовый URL OpenAI-совместимого API</label>
+              <input
+                id="api-base-url"
+                type="text"
+                placeholder="https://example.com/v1"
+                value={settings.apiConnection.baseUrl}
+                onChange={(e) => patch({ apiConnection: { ...settings.apiConnection, baseUrl: e.target.value } })}
+              />
+              <div className="hint">Используется для ответов через API, облачного распознавания речи и эмбеддингов.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="api-key">API-ключ {hasKey && '· сохранён для этого URL'}</label>
+              <div className="row">
+                <input
+                  id="api-key"
+                  type="password"
+                  placeholder={hasKey ? '••••••••' : 'Если требуется эндпоинтом'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+                {hasKey && (
+                  <button className="btn" onClick={async () => {
+                    await window.api.clearSecret(apiSecretId)
+                    setHasKey(false)
+                  }}>Удалить ключ</button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {provider.kind === 'oauth-chatgpt' && (
           <>
@@ -350,21 +356,8 @@ function SettingsApp(): JSX.Element {
             </div>
             <div className="field">
               <label>Источник авторизации</label>
-              <div className="pill-group">
-                {(['codex-cli', 'own-oauth'] as const).map((s) => (
-                  <div
-                    key={s}
-                    className={`pill ${
-                      provider.kind === 'oauth-chatgpt' && provider.source === s ? 'active' : ''
-                    }`}
-                    onClick={() => patchProvider({ source: s })}
-                  >
-                    {s === 'codex-cli' ? 'Codex CLI (~/.codex/auth.json)' : 'Свой OAuth (M6)'}
-                  </div>
-                ))}
-              </div>
               <div className="hint">
-                Режим «Codex CLI»: установите Codex и выполните <code>codex login</code> — токен
+                Codex CLI. Установите Codex и выполните <code>codex login</code> — токен
                 будет взят автоматически.
               </div>
             </div>
@@ -471,6 +464,10 @@ function SettingsApp(): JSX.Element {
             <b>Codex</b> — по вашей подписке ChatGPT (whisper-1), нужен <code>codex login</code>.{' '}
             <b>Облако (API)</b> — распознавание через настроенный API. Этот режим также включается,
             если локальный Whisper не установлен.
+            {provider.kind === 'oauth-chatgpt' && settings.stt.mode !== 'codex' && (
+              <> Для API временно выберите «OpenAI-совместимый API» в разделе «Модель и доступ»,
+                настройте URL и ключ (при необходимости), вернитесь к Codex и нажмите «Сохранить».</>
+            )}
           </div>
         </div>
         {settings.stt.mode !== 'codex' && (
@@ -638,8 +635,14 @@ function SettingsApp(): JSX.Element {
         </div>
         {settings.knowledgeBase.searchMode !== 'lexical' && (
           <div className="hint">
-            Семантический поиск использует URL API из раздела «Модель и доступ» и модель
-            эмбеддингов. Без этих настроек используется лексический поиск.
+            Подписка ChatGPT (Codex) не предоставляет доступ к эмбеддингам. Для поиска по смыслу
+            настройте OpenAI-совместимый API с поддержкой эмбеддингов: укажите URL и свой API-ключ
+            (если API требует ключ), выберите модель. Собственная подписка Quiet Helper с
+            готовым доступом готовится к запуску. Без доступных эмбеддингов используется лексический поиск.
+            {provider.kind === 'oauth-chatgpt' && (
+              <> Для настройки API временно выберите «OpenAI-совместимый API» в разделе
+                «Модель и доступ», затем вернитесь к Codex и нажмите «Сохранить».</>
+            )}
           </div>
         )}
 
