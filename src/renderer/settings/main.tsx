@@ -403,6 +403,7 @@ function SettingsApp(): JSX.Element {
               ) : (
                 <input
                   id="answer-model"
+                  type="text"
                   placeholder={DEFAULT_CODEX_MODEL}
                   value={provider.model}
                   onChange={(event) => patchProvider({ model: event.target.value, reasoningEffort: undefined })}
