@@ -574,6 +574,19 @@ body {
   margin-top: 8px;
 }
 
+.model-row {
+  align-items: flex-start;
+}
+.model-row > .field {
+  min-width: 0;
+}
+.model-actions {
+  flex-wrap: wrap;
+}
+.model-actions input {
+  flex: 1 1 100%;
+}
+
 /* База знаний */
 .kb-list {
   display: flex;

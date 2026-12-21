@@ -8,9 +8,7 @@ export interface ApiConnection {
 /** Активный LLM-провайдер и способ авторизации. */
 export type ProviderConfig =
   | ({ kind: 'apikey' } & ApiConnection)
-  | { kind: 'oauth-google'; model: string }
-  | { kind: 'oauth-anthropic'; model: string }
-  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli' | 'own-oauth'; reasoningEffort?: string }
+  | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli'; reasoningEffort?: string }
 
 export type ProviderKind = ProviderConfig['kind']
 
@@ -23,7 +21,8 @@ export interface CodexModel {
 }
 
 /** Способ распознавания речи. */
-export type SttMode = 'local-whisper' | 'cloud-api' | 'codex' | 'web-speech'
+// 'unconfigured' prevents legacy local profiles from silently sending audio to a cloud provider.
+export type SttMode = 'cloud-api' | 'codex' | 'unconfigured'
 
 export interface HotkeyMap {
   toggleOverlay: string
@@ -59,7 +58,7 @@ export interface Settings {
     mode: SttMode
     apiFormat: 'transcriptions' | 'chat-audio'
     apiModel: string
-    whisperModel: string // 'base' | 'small' | 'medium' | 'large-v3-turbo' ...
+    customApiModels: string[]
     captureSystemAudio: boolean
     captureMicrophone: boolean
     language: string // 'auto' | 'ru' | 'en' ...
@@ -79,9 +78,8 @@ export interface Settings {
     searchMode: KnowledgeSearchMode
     /** Идентификатор модели на настроенном API-эндпоинте. */
     embeddingModel: string
+    customEmbeddingModels: string[]
   }
-  /** Пользователь подтвердил предупреждение о записи разговора. */
-  consentAcknowledged: boolean
   onboardingComplete: boolean
 }
 
@@ -116,7 +114,7 @@ export const DEFAULT_SETTINGS: Settings = {
     mode: 'cloud-api',
     apiFormat: 'transcriptions',
     apiModel: '',
-    whisperModel: 'base',
+    customApiModels: [],
     captureSystemAudio: true,
     captureMicrophone: true,
     language: 'auto'
@@ -131,9 +129,9 @@ export const DEFAULT_SETTINGS: Settings = {
   knowledgeBase: {
     enabled: true,
     searchMode: 'hybrid',
-    embeddingModel: ''
+    embeddingModel: '',
+    customEmbeddingModels: []
   },
-  consentAcknowledged: false,
   onboardingComplete: false
 }
 

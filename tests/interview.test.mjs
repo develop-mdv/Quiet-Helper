@@ -249,6 +249,58 @@ test('custom API model IDs survive saving and switching providers', () => {
   assert.deepEqual(settingsStore.get().apiConnection, { baseUrl: api.baseUrl, model })
 })
 
+test('speech and embedding model lists migrate, persist independently and support deletion', () => {
+  const snapshot = settingsStore.get()
+  writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+    ...snapshot,
+    provider: codex,
+    stt: { ...snapshot.stt, apiModel: 'old-stt', customApiModels: undefined },
+    knowledgeBase: { ...snapshot.knowledgeBase, embeddingModel: 'old-embedding', customEmbeddingModels: undefined }
+  }))
+  settingsStore.init()
+  let settings = settingsStore.get()
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt'])
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding'])
+  settingsStore.update({
+    stt: { ...settings.stt, apiModel: 'new-stt', customApiModels: ['old-stt', 'new-stt', 'new-stt'] },
+    knowledgeBase: { ...settings.knowledgeBase, embeddingModel: 'new-embedding', customEmbeddingModels: ['old-embedding', 'new-embedding'] }
+  })
+  settingsStore.init()
+  settings = settingsStore.get()
+  assert.equal(settings.provider.kind, 'oauth-chatgpt')
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt', 'new-stt'])
+  assert.equal(settings.stt.apiModel, 'new-stt')
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding', 'new-embedding'])
+  assert.equal(settings.knowledgeBase.embeddingModel, 'new-embedding')
+  settingsStore.update({
+    stt: { ...settings.stt, apiModel: '', customApiModels: ['old-stt'] },
+    knowledgeBase: { ...settings.knowledgeBase, embeddingModel: '', customEmbeddingModels: ['old-embedding'] }
+  })
+  settingsStore.init()
+  settings = settingsStore.get()
+  assert.deepEqual(settings.stt.customApiModels, ['old-stt'])
+  assert.equal(settings.stt.apiModel, '')
+  assert.deepEqual(settings.knowledgeBase.customEmbeddingModels, ['old-embedding'])
+  assert.equal(settings.knowledgeBase.embeddingModel, '')
+  settingsStore.update(snapshot)
+})
+
+test('old unavailable OAuth choices return to API setup without losing the configured endpoint', () => {
+  const snapshot = settingsStore.get()
+  for (const kind of ['oauth-google', 'oauth-anthropic']) {
+    writeFileSync(join(profile, 'settings.json'), JSON.stringify({
+      provider: { kind, model: 'old-placeholder' },
+      apiConnection: { baseUrl: api.baseUrl, model: api.model },
+      onboardingComplete: true
+    }))
+    settingsStore.init()
+    assert.equal(settingsStore.get().provider.kind, 'apikey')
+    assert.deepEqual(settingsStore.get().apiConnection, { baseUrl: api.baseUrl, model: api.model })
+    assert.equal(settingsStore.get().onboardingComplete, false)
+  }
+  settingsStore.update(snapshot)
+})
+
 test('another compatible endpoint works without sending the saved key', async () => {
   respondToApi = () => ['Ответ API']
   completeApiStream = true
@@ -324,5 +376,36 @@ test('overlay keeps its taskbar tab hidden when focusability changes', () => {
     assert.equal(canFocus, !enabled)
     assert.equal(ignoreMouse, enabled)
     assert.equal(skipTaskbar, true)
+  }
+})
+
+test('legacy custom OAuth source is normalized to Codex CLI without losing API settings', () => {
+  const snapshot = settingsStore.get()
+  try {
+    settingsStore.update({ provider: { ...codex, source: 'own-oauth', reasoningEffort: 'high' } })
+    assert.deepEqual(settingsStore.get().provider, { ...codex, reasoningEffort: 'high' })
+    assert.deepEqual(settingsStore.get().apiConnection, snapshot.apiConnection)
+    settingsStore.init()
+    assert.equal(settingsStore.get().provider.source, 'codex-cli')
+    assert.deepEqual(settingsStore.get().apiConnection, snapshot.apiConnection)
+  } finally {
+    settingsStore.update(snapshot)
+  }
+})
+
+test('removed local STT requires explicit selection and does not send audio to the cloud', async () => {
+  const snapshot = settingsStore.get()
+  const { transcribe } = await import('../src/main/stt/index.ts')
+  try {
+    writeFileSync(join(profile, 'settings.json'), JSON.stringify({ ...snapshot, stt: { ...snapshot.stt, mode: 'local-whisper' } }))
+    settingsStore.init()
+    assert.equal(settingsStore.get().stt.mode, 'unconfigured')
+    const before = requests.length
+    await assert.rejects(transcribe('AA=='), /Выберите движок распознавания/)
+    assert.equal(requests.length, before)
+    settingsStore.update({ stt: { ...settingsStore.get().stt, mode: 'cloud-api' } })
+    assert.equal(settingsStore.get().stt.mode, 'cloud-api')
+  } finally {
+    settingsStore.update(snapshot)
   }
 })

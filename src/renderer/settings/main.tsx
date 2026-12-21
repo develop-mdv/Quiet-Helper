@@ -13,12 +13,10 @@ import {
 import { apiKeySecret } from '@shared/apiConnection'
 import '../styles.css'
 
-// Порядок = приоритет в UI: сначала два рабочих способа (ключ и Codex), затем OAuth-заглушки.
+// Два поддерживаемых способа подключения.
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
   apikey: 'OpenAI-совместимый API',
-  'oauth-chatgpt': 'Подписка ChatGPT (Codex)',
-  'oauth-google': 'Google Gemini (OAuth)',
-  'oauth-anthropic': 'Claude (OAuth)'
+  'oauth-chatgpt': 'Подписка ChatGPT (Codex)'
 }
 
 const EFFORT_LABELS = new Map([
@@ -36,22 +34,74 @@ function effortLabel(effort: string): string {
   return EFFORT_LABELS.get(effort) ?? effort
 }
 
-const STT_LABELS: Record<SttMode, string> = {
-  'local-whisper': 'Локальный Whisper',
+const STT_LABELS: Record<Exclude<SttMode, 'unconfigured'>, string> = {
   'cloud-api': 'Облако (API)',
-  codex: 'Codex (подписка ChatGPT)',
-  'web-speech': 'Web Speech (мик)'
+  codex: 'Codex (подписка ChatGPT)'
+}
+
+interface SavedModelSelectProps {
+  id: string
+  value: string
+  models: string[]
+  onChange: (value: string, models: string[]) => void
+}
+
+function SavedModelSelect({ id, value, models, onChange }: SavedModelSelectProps): JSX.Element {
+  const [adding, setAdding] = useState(false)
+  const [draft, setDraft] = useState('')
+  const add = (): void => {
+    const model = draft.trim()
+    if (!model) return
+    onChange(model, models.includes(model) ? models : [...models, model])
+    setDraft('')
+    setAdding(false)
+  }
+  return (
+    <>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value, models)}>
+        <option value="">Выберите модель</option>
+        {models.map((model) => <option key={model} value={model}>{model}</option>)}
+      </select>
+      {adding ? (
+        <form className="actions model-actions" onSubmit={(e) => {
+          e.preventDefault()
+          add()
+        }}>
+          <input
+            type="text"
+            aria-label="ID новой модели"
+            placeholder="Точный ID модели"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <button type="submit" className="btn" disabled={!draft.trim()}>Добавить</button>
+          <button type="button" className="btn" onClick={() => {
+            setDraft('')
+            setAdding(false)
+          }}>Отмена</button>
+        </form>
+      ) : (
+        <div className="actions model-actions">
+          <button className="btn" onClick={() => setAdding(true)}>Добавить модель…</button>
+          {value && models.includes(value) && (
+            <button className="btn" onClick={() => onChange('', models.filter((model) => model !== value))}>
+              Убрать из списка
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  )
 }
 
 function SettingsApp(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [apiKey, setApiKey] = useState('')
+  const [previousCodex, setPreviousCodex] = useState<Extract<ProviderConfig, { kind: 'oauth-chatgpt' }> | null>(null)
   const [hasKey, setHasKey] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [addingApiModel, setAddingApiModel] = useState(false)
-  const [apiModelId, setApiModelId] = useState('')
   const [codexModels, setCodexModels] = useState<CodexModel[]>([])
   const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [catalogRefresh, setCatalogRefresh] = useState(0)
@@ -116,7 +166,6 @@ function SettingsApp(): JSX.Element {
 
   const provider = settings.provider
   const selectedCodexModel = codexModels.find(({ id }) => id === provider.model)
-  const apiModels = settings.customApiModels
   const patch = (p: Partial<Settings>): void => {
     const next = { ...settings, ...p }
     if (p.provider?.kind === 'apikey') {
@@ -139,26 +188,13 @@ function SettingsApp(): JSX.Element {
     if (provider.kind === kind) return
     let next: ProviderConfig
     if (kind === 'apikey') {
+      if (provider.kind === 'oauth-chatgpt') setPreviousCodex(provider)
       next = { kind, ...settings.apiConnection }
-    } else if (kind === 'oauth-chatgpt') {
-      next = { kind, model: '', source: 'codex-cli' }
     } else {
-      next = { kind, model: '' }
+      next = previousCodex ?? { kind, model: '', source: 'codex-cli' }
     }
     setSettings({ ...settings, provider: next })
-    setAddingApiModel(false)
     setTest(null)
-  }
-
-  const addApiModel = (): void => {
-    const model = apiModelId.trim()
-    if (provider.kind !== 'apikey' || !model) return
-    const customApiModels = apiModels.includes(model)
-      ? settings.customApiModels
-      : [...settings.customApiModels, model]
-    patch({ customApiModels, provider: { ...provider, model } })
-    setApiModelId('')
-    setAddingApiModel(false)
   }
 
   const saveApiKey = async (): Promise<boolean> => {
@@ -173,40 +209,6 @@ function SettingsApp(): JSX.Element {
     return true
   }
 
-  const enableApiFullCycle = async (): Promise<void> => {
-    if (!apiSecretId || !settings.apiConnection.model.trim() || !settings.stt.apiModel.trim()) {
-      setTest({ ok: false, message: 'Укажите базовый URL API, модель для ответов и модель для распознавания речи.' })
-      return
-    }
-    if (!await saveApiKey()) return
-    const nextProvider: ProviderConfig = { kind: 'apikey', ...settings.apiConnection }
-    const nextStt: Settings['stt'] = { ...settings.stt, mode: 'cloud-api' }
-    const nextBehavior: Settings['behavior'] = {
-      ...settings.behavior,
-      autoAnswerQuestions: true,
-      // Локальная эвристика уже находит вопросы. Второй LLM-вызов увеличивает
-      // задержку и занимает ещё один API-слот перед каждым ответом.
-      classifyQuestions: false
-    }
-    setSettings({
-      ...settings,
-      provider: nextProvider,
-      apiConnection: settings.apiConnection,
-      stt: nextStt,
-      behavior: nextBehavior
-    })
-    setAddingApiModel(false)
-    await window.api.updateSettings({
-      provider: nextProvider,
-      customApiModels: settings.customApiModels,
-      stt: nextStt,
-      behavior: nextBehavior
-    })
-    setTest({ ok: true, message: 'Полный цикл API включён. Аудио → текст → автоответ.' })
-    setSaved(true)
-    setTimeout(() => setSaved(false), 1800)
-  }
-
   const save = async (markOnboarded = false): Promise<void> => {
     if (!await saveApiKey()) return
     await window.api.updateSettings({
@@ -217,7 +219,6 @@ function SettingsApp(): JSX.Element {
       stt: settings.stt,
       behavior: settings.behavior,
       knowledgeBase: settings.knowledgeBase,
-      consentAcknowledged: settings.consentAcknowledged,
       ...(markOnboarded ? { onboardingComplete: true } : {})
     })
     setSaved(true)
@@ -293,29 +294,6 @@ function SettingsApp(): JSX.Element {
       {/* Провайдер */}
       <div className="section">
         <h2>Модель и доступ</h2>
-        <div
-          className={
-            provider.kind === 'apikey' &&
-            settings.stt.mode === 'cloud-api' &&
-            Boolean(apiSecretId && settings.apiConnection.model.trim() && settings.stt.apiModel.trim()) &&
-            settings.behavior.autoAnswerQuestions
-              ? 'status ok'
-              : 'warn-box'
-          }
-        >
-          <div>
-            <b>Полный цикл API</b>
-            <br />
-            Один режим включает ответы, облачную расшифровку и автоответ на найденные вопросы.
-          </div>
-          <button
-            className="btn primary"
-            style={{ marginTop: 10 }}
-            onClick={() => void enableApiFullCycle()}
-          >
-            Включить полный цикл API
-          </button>
-        </div>
         <div className="field">
           <label>Провайдер</label>
           <div className="pill-group">
@@ -331,35 +309,39 @@ function SettingsApp(): JSX.Element {
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor="api-base-url">Базовый URL OpenAI-совместимого API</label>
-          <input
-            id="api-base-url"
-            type="text"
-            placeholder="https://example.com/v1"
-            value={settings.apiConnection.baseUrl}
-            onChange={(e) => patch({ apiConnection: { ...settings.apiConnection, baseUrl: e.target.value } })}
-          />
-          <div className="hint">Используется для ответов через API, облачного распознавания речи и эмбеддингов.</div>
-        </div>
-        <div className="field">
-          <label htmlFor="api-key">API-ключ {hasKey && '· сохранён для этого URL'}</label>
-          <div className="row">
-            <input
-              id="api-key"
-              type="password"
-              placeholder={hasKey ? '••••••••' : 'Если требуется эндпоинтом'}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-            />
-            {hasKey && (
-              <button className="btn" onClick={async () => {
-                await window.api.clearSecret(apiSecretId)
-                setHasKey(false)
-              }}>Удалить ключ</button>
-            )}
-          </div>
-        </div>
+        {provider.kind === 'apikey' && (
+          <>
+            <div className="field">
+              <label htmlFor="api-base-url">Базовый URL OpenAI-совместимого API</label>
+              <input
+                id="api-base-url"
+                type="text"
+                placeholder="https://example.com/v1"
+                value={settings.apiConnection.baseUrl}
+                onChange={(e) => patch({ apiConnection: { ...settings.apiConnection, baseUrl: e.target.value } })}
+              />
+              <div className="hint">Используется для ответов через API, облачного распознавания речи и эмбеддингов.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="api-key">API-ключ {hasKey && '· сохранён для этого URL'}</label>
+              <div className="row">
+                <input
+                  id="api-key"
+                  type="password"
+                  placeholder={hasKey ? '••••••••' : 'Если требуется эндпоинтом'}
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+                {hasKey && (
+                  <button className="btn" onClick={async () => {
+                    await window.api.clearSecret(apiSecretId)
+                    setHasKey(false)
+                  }}>Удалить ключ</button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {provider.kind === 'oauth-chatgpt' && (
           <>
@@ -371,75 +353,29 @@ function SettingsApp(): JSX.Element {
             </div>
             <div className="field">
               <label>Источник авторизации</label>
-              <div className="pill-group">
-                {(['codex-cli', 'own-oauth'] as const).map((s) => (
-                  <div
-                    key={s}
-                    className={`pill ${
-                      provider.kind === 'oauth-chatgpt' && provider.source === s ? 'active' : ''
-                    }`}
-                    onClick={() => patchProvider({ source: s })}
-                  >
-                    {s === 'codex-cli' ? 'Codex CLI (~/.codex/auth.json)' : 'Свой OAuth (M6)'}
-                  </div>
-                ))}
-              </div>
               <div className="hint">
-                Режим «Codex CLI»: установите Codex и выполните <code>codex login</code> — токен
+                Codex CLI. Установите Codex и выполните <code>codex login</code> — токен
                 будет взят автоматически.
               </div>
             </div>
           </>
         )}
 
-        {(provider.kind === 'oauth-google' || provider.kind === 'oauth-anthropic') && (
-          <div className="warn-box">
-            Официальный OAuth ({PROVIDER_LABELS[provider.kind]}) будет подключён на этапе M6.
-            Пока используйте API-ключ.
-          </div>
-        )}
-
         <div className="field">
           <label htmlFor="answer-model">Модель</label>
           {provider.kind === 'apikey' ? (
             <>
-              <select
+              <SavedModelSelect
                 id="answer-model"
                 value={provider.model}
-                onChange={(e) => patchProvider({ model: e.target.value })}
-              >
-                <option value="">Выберите модель</option>
-                {apiModels.map((id) => <option key={id} value={id}>{id}</option>)}
-              </select>
-              {addingApiModel ? (
-                <form className="actions" onSubmit={(event) => {
-                  event.preventDefault()
-                  addApiModel()
-                }}>
-                  <input
-                    aria-label="ID модели API"
-                    placeholder="Точный ID модели"
-                    value={apiModelId}
-                    onChange={(event) => setApiModelId(event.target.value)}
-                  />
-                  <button className="btn" type="submit" disabled={!apiModelId.trim()}>Добавить</button>
-                </form>
-              ) : (
-                <div className="actions">
-                  <button className="btn" onClick={() => setAddingApiModel(true)}>Добавить модель…</button>
-                  {settings.customApiModels.includes(provider.model) && (
-                    <button className="btn" onClick={() => patch({
-                      customApiModels: settings.customApiModels.filter((id) => id !== provider.model),
-                      provider: { ...provider, model: '' }
-                    })}>Убрать из списка</button>
-                  )}
-                </div>
-              )}
+                models={settings.customApiModels}
+                onChange={(model, customApiModels) => patch({ customApiModels, provider: { ...provider, model } })}
+              />
               <div className="hint">
                 Укажите ID из каталога вашего API. Для вопросов с экрана модель должна поддерживать изображения.
               </div>
             </>
-          ) : provider.kind === 'oauth-chatgpt' ? (
+          ) : (
             <>
               {codexModels.length > 0 ? (
                 <select
@@ -457,6 +393,7 @@ function SettingsApp(): JSX.Element {
               ) : (
                 <input
                   id="answer-model"
+                  type="text"
                   placeholder={DEFAULT_CODEX_MODEL}
                   value={provider.model}
                   onChange={(event) => patchProvider({ model: event.target.value, reasoningEffort: undefined })}
@@ -487,13 +424,6 @@ function SettingsApp(): JSX.Element {
                 ))}
               </select>
             </>
-          ) : (
-            <input
-              id="answer-model"
-              type="text"
-              value={provider.model}
-              onChange={(e) => patchProvider({ model: e.target.value })}
-            />
           )}
         </div>
 
@@ -516,7 +446,7 @@ function SettingsApp(): JSX.Element {
         <div className="field">
           <label>Движок распознавания</label>
           <div className="pill-group">
-            {(['local-whisper', 'codex', 'cloud-api'] as SttMode[]).map((m) => (
+            {(['codex', 'cloud-api'] as const).map((m) => (
               <div
                 key={m}
                 className={`pill ${settings.stt.mode === m ? 'active' : ''}`}
@@ -527,20 +457,31 @@ function SettingsApp(): JSX.Element {
             ))}
           </div>
           <div className="hint">
-            <b>Локальный Whisper</b> — офлайн и бесплатно, требует установки модели.{' '}
             <b>Codex</b> — по вашей подписке ChatGPT (whisper-1), нужен <code>codex login</code>.{' '}
-            <b>Облако (API)</b> — распознавание через настроенный API. Этот режим также включается,
-            если локальный Whisper не установлен.
+            <b>Облако (API)</b> — распознавание через настроенный API. Аудио передаётся выбранному сервису.
+            {provider.kind === 'oauth-chatgpt' && settings.stt.mode === 'cloud-api' && (
+              <> Для API временно выберите «OpenAI-совместимый API» в разделе «Модель и доступ»,
+                настройте URL и ключ (при необходимости), вернитесь к Codex и нажмите «Сохранить».</>
+            )}
           </div>
         </div>
-        {settings.stt.mode !== 'codex' && (
-          <div className="row">
+        {settings.stt.mode === 'unconfigured' && (
+          <div className="warn-box">
+            Прежний движок больше недоступен. Выберите Codex или Облако (API) и сохраните настройки,
+            чтобы включить слушание. Автоматической отправки аудио в облако не будет.
+          </div>
+        )}
+        {settings.stt.mode === 'cloud-api' && (
+          <div className="row model-row">
             <div className="field">
               <label htmlFor="speech-api-model">ID модели распознавания через API</label>
-              <input
+              <SavedModelSelect
                 id="speech-api-model"
                 value={settings.stt.apiModel}
-                onChange={(e) => patch({ stt: { ...settings.stt, apiModel: e.target.value } })}
+                models={settings.stt.customApiModels}
+                onChange={(apiModel, customApiModels) => patch({
+                  stt: { ...settings.stt, apiModel, customApiModels }
+                })}
               />
             </div>
             <div className="field">
@@ -558,33 +499,18 @@ function SettingsApp(): JSX.Element {
             </div>
           </div>
         )}
-        <div className="row">
-          <div className="field">
-            <label>Модель Whisper</label>
-            <select
-              value={settings.stt.whisperModel}
-              onChange={(e) => patch({ stt: { ...settings.stt, whisperModel: e.target.value } })}
-            >
-              {['base', 'small', 'medium', 'large-v3-turbo'].map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Язык</label>
-            <select
-              value={settings.stt.language}
-              onChange={(e) => patch({ stt: { ...settings.stt, language: e.target.value } })}
-            >
-              {['auto', 'ru', 'en'].map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field">
+          <label>Язык</label>
+          <select
+            value={settings.stt.language}
+            onChange={(e) => patch({ stt: { ...settings.stt, language: e.target.value } })}
+          >
+            {['auto', 'ru', 'en'].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
         </div>
         <label className="check">
           <input
@@ -667,7 +593,7 @@ function SettingsApp(): JSX.Element {
           Искать ответ в базе знаний (если там нет — обычный ответ)
         </label>
 
-        <div className="row">
+        <div className="row model-row">
           <div className="field">
             <label>Тип поиска</label>
             <select
@@ -682,18 +608,27 @@ function SettingsApp(): JSX.Element {
           {settings.knowledgeBase.searchMode !== 'lexical' && (
             <div className="field">
               <label htmlFor="embedding-model">ID модели эмбеддингов</label>
-              <input
+              <SavedModelSelect
                 id="embedding-model"
                 value={settings.knowledgeBase.embeddingModel}
-                onChange={(e) => patchKb({ embeddingModel: e.target.value })}
+                models={settings.knowledgeBase.customEmbeddingModels}
+                onChange={(embeddingModel, customEmbeddingModels) => patchKb({
+                  embeddingModel, customEmbeddingModels
+                })}
               />
             </div>
           )}
         </div>
         {settings.knowledgeBase.searchMode !== 'lexical' && (
           <div className="hint">
-            Семантический поиск использует URL API из раздела «Модель и доступ» и модель
-            эмбеддингов. Без этих настроек используется лексический поиск.
+            Подписка ChatGPT (Codex) не предоставляет доступ к эмбеддингам. Для поиска по смыслу
+            настройте OpenAI-совместимый API с поддержкой эмбеддингов: укажите URL и свой API-ключ
+            (если API требует ключ), выберите модель. Собственная подписка Quiet Helper с
+            готовым доступом готовится к запуску. Без доступных эмбеддингов используется лексический поиск.
+            {provider.kind === 'oauth-chatgpt' && (
+              <> Для настройки API временно выберите «OpenAI-совместимый API» в разделе
+                «Модель и доступ», затем вернитесь к Codex и нажмите «Сохранить».</>
+            )}
           </div>
         )}
 
@@ -802,7 +737,7 @@ function SettingsApp(): JSX.Element {
         </div>
       </div>
 
-      {/* Согласие */}
+      {/* Предупреждение */}
       <div className="section">
         <h2>Приватность и ответственность</h2>
         <div className="warn-box">
@@ -811,14 +746,6 @@ function SettingsApp(): JSX.Element {
           допустимо. Стелс-режим скрывает окно от программного захвата экрана, но не от
           физической камеры.
         </div>
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={settings.consentAcknowledged}
-            onChange={(e) => patch({ consentAcknowledged: e.target.checked })}
-          />
-          Я понимаю и принимаю ответственность за использование
-        </label>
       </div>
 
       <div className="actions">

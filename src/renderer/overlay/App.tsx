@@ -155,6 +155,11 @@ export function OverlayApp(): JSX.Element {
     if (!pipeline.current) pipeline.current = new AudioPipeline()
     if (pipeline.current.isRunning()) return
     const settings = await window.api.getSettings()
+    if (settings.stt.mode === 'unconfigured') {
+      dispatch({ t: 'error', id: 'audio', message: 'Выберите движок распознавания в настройках и сохраните изменения.' })
+      window.api.openSettings()
+      return
+    }
     await pipeline.current.start(
       { mic: settings.stt.captureMicrophone, system: settings.stt.captureSystemAudio },
       {
