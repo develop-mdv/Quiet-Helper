@@ -44,6 +44,30 @@ class SecretStore {
     renameSync(temporaryPath, this.filePath)
   }
 
+  /** Subscription tokens must never use the legacy unencrypted fallback. */
+  canStoreSecurely(): boolean {
+    return safeStorage.isEncryptionAvailable() &&
+      (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
+  }
+
+  setSecure(key: string, value: string): void {
+    if (!this.canStoreSecurely()) throw new Error('Безопасное хранилище недоступно. Не удалось сохранить подписку.')
+    const previous = this.cache[key]
+    this.cache[key] = safeStorage.encryptString(value).toString('base64')
+    try {
+      this.persist()
+    } catch (error) {
+      if (previous === undefined) delete this.cache[key]
+      else this.cache[key] = previous
+      throw error
+    }
+  }
+
+  getSecure(key: string): string | null {
+    if (!this.canStoreSecurely() || this.cache[key]?.startsWith('plain:')) return null
+    return this.get(key)
+  }
+
   set(key: string, value: string): void {
     if (safeStorage.isEncryptionAvailable()) {
       this.cache[key] = safeStorage.encryptString(value).toString('base64')

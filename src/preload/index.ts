@@ -4,6 +4,7 @@ import type {
   AskOptions,
   AudioSourceKind,
   CodexModel,
+  CloudAccessStatus,
   InterviewHistory,
   KnowledgeDocMeta,
   ProviderConfig,
@@ -26,6 +27,12 @@ const api = {
     ipcRenderer.invoke(IPC.setSecret, key, value),
   hasSecret: (key: string): Promise<boolean> => ipcRenderer.invoke(IPC.hasSecret, key),
   clearSecret: (key: string): Promise<boolean> => ipcRenderer.invoke(IPC.clearSecret, key),
+
+  // Quiet Helper Cloud — the renderer never receives the access token.
+  cloudActivate: (code: string): Promise<CloudAccessStatus> => ipcRenderer.invoke(IPC.cloudActivate, code),
+  cloudAccess: (): Promise<CloudAccessStatus> => ipcRenderer.invoke(IPC.cloudAccess),
+  cloudForget: (): Promise<CloudAccessStatus> => ipcRenderer.invoke(IPC.cloudForget),
+  onCloudChanged: (cb: () => void): (() => void) => subscribe(IPC.cloudChanged, cb),
 
   // LLM
   ask: (opts: AskOptions): Promise<string> => ipcRenderer.invoke(IPC.ask, opts),

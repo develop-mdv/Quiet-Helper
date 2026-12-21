@@ -5,10 +5,24 @@ export interface ApiConnection {
   model: string
 }
 
+export const CLOUD_CHAT_MODEL = 'quiet-helper-chat'
+export const CLOUD_STT_MODEL = 'quiet-helper-stt'
+export const CLOUD_EMBEDDING_MODEL = 'quiet-helper-embedding'
+
+export interface CloudAccessStatus {
+  active: boolean
+  hasToken: boolean
+  expiresAt: string | null
+  limits: Record<string, number>
+  embeddingIndexVersion?: string
+  message?: string
+}
+
 /** Активный LLM-провайдер и способ авторизации. */
 export type ProviderConfig =
   | ({ kind: 'apikey' } & ApiConnection)
   | { kind: 'oauth-chatgpt'; model: string; source: 'codex-cli'; reasoningEffort?: string }
+  | { kind: 'quiet-cloud'; model: typeof CLOUD_CHAT_MODEL }
 
 export type ProviderKind = ProviderConfig['kind']
 
@@ -52,6 +66,7 @@ export interface KnowledgeDocMeta {
 export interface Settings {
   provider: ProviderConfig
   apiConnection: ApiConnection
+  codexConnection: Extract<ProviderConfig, { kind: 'oauth-chatgpt' }>
   customApiModels: string[]
   hotkeys: HotkeyMap
   stt: {
@@ -108,6 +123,7 @@ export const DEFAULT_SYSTEM_PROMPT =
 export const DEFAULT_SETTINGS: Settings = {
   customApiModels: [],
   apiConnection: { baseUrl: '', model: '' },
+  codexConnection: { kind: 'oauth-chatgpt', model: '', source: 'codex-cli' },
   provider: { kind: 'apikey', baseUrl: '', model: '' },
   hotkeys: DEFAULT_HOTKEYS,
   stt: {

@@ -1,0 +1,36 @@
+name: Cloud desktop smoke
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - '.github/workflows/cloud-desktop-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm exec -- install-electron
+      - run: npm install --prefix capture-deps --no-audit --no-fund playwright-core@1.66.0
+      - run: node tests/cloud-desktop-smoke.cjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Quiet-Helper-Cloud-UI
+          path: cloud-smoke-artifacts/*.png
+          if-no-files-found: warn
+          retention-days: 7

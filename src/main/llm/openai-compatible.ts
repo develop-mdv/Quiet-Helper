@@ -2,15 +2,18 @@ import OpenAI from 'openai'
 import type { LLMProvider, ProviderTestResult, StreamChatParams } from './provider'
 import { toOpenAiMessages } from './provider'
 import { apiErrorStatus, runApiRequest } from '../apiRequest'
+import { cloudError, ensureCloudAccess, requireCloudToken } from '../quietCloud'
 
 /** Клиент для OpenAI-совместимого /chat/completions. */
 export class OpenAiCompatProvider implements LLMProvider {
   readonly name = 'OpenAI-совместимый API'
   private client: OpenAI
   private defaultModel: string
+  private managedToken?: string
 
-  constructor(opts: { baseUrl: string; apiKey?: string; model: string }) {
+  constructor(opts: { baseUrl: string; apiKey?: string; model: string; managed?: boolean }) {
     this.defaultModel = opts.model.trim()
+    this.managedToken = opts.managed ? opts.apiKey : undefined
     this.client = new OpenAI({
       apiKey: opts.apiKey ?? '',
       baseURL: opts.baseUrl,
@@ -19,6 +22,7 @@ export class OpenAiCompatProvider implements LLMProvider {
       defaultHeaders: opts.apiKey ? undefined : { Authorization: null },
       // Retries are coordinated process-wide so all API-key consumers share
       // the same concurrency limit and Retry-After pause.
+      ...(opts.managed ? { fetch: ((input, init) => fetch(input, { ...init, redirect: 'error' })) as typeof fetch } : {}),
       maxRetries: 0,
       timeout: 60_000
     })
@@ -26,40 +30,48 @@ export class OpenAiCompatProvider implements LLMProvider {
 
   async streamChat(params: StreamChatParams): Promise<void> {
     let emitted = false
-    await runApiRequest(
-      async () => {
-        const request = {
-          model: params.model.trim() || this.defaultModel,
-          messages: toOpenAiMessages(params.messages) as never,
-          stream: true as const
-        }
-        const options = { signal: params.signal }
-        const tokenLimit = params.maxTokens ?? 1600
-        const stream = await this.client.chat.completions.create({ ...request, max_tokens: tokenLimit }, options)
-          .catch((error: unknown) => {
-            if (error instanceof OpenAI.BadRequestError &&
-                (error.param === 'max_tokens' || error.message.includes('max_completion_tokens'))) {
-              return this.client.chat.completions.create({ ...request, max_completion_tokens: tokenLimit }, options)
-            }
-            throw error
-          })
-
-        let finished = false
-        for await (const chunk of stream) {
-          const choice = chunk.choices?.[0]
-          if (choice?.finish_reason) finished = true
-          const delta = choice?.delta?.content
-          if (delta) {
-            emitted = true
-            params.onDelta(delta)
+    const token = this.managedToken
+    if (token) await ensureCloudAccess(token)
+    try {
+      await runApiRequest(
+        async () => {
+          if (token) requireCloudToken(token)
+          const request = {
+            model: token ? this.defaultModel : params.model.trim() || this.defaultModel,
+            messages: toOpenAiMessages(params.messages) as never,
+            stream: true as const
           }
-        }
-        if (!finished && !params.signal?.aborted) {
-          throw new OpenAI.APIConnectionError({ message: 'Поток API прервался до конца ответа.' })
-        }
-      },
-      { signal: params.signal, retryIf: () => !emitted }
-    )
+          const options = { signal: params.signal }
+          const tokenLimit = params.maxTokens ?? 1600
+          const stream = await this.client.chat.completions.create({ ...request, max_tokens: tokenLimit }, options)
+            .catch((error: unknown) => {
+              if (!token && error instanceof OpenAI.BadRequestError &&
+                  (error.param === 'max_tokens' || error.message.includes('max_completion_tokens'))) {
+                return this.client.chat.completions.create({ ...request, max_completion_tokens: tokenLimit }, options)
+              }
+              throw error
+            })
+
+          let finished = false
+          for await (const chunk of stream) {
+            const choice = chunk.choices?.[0]
+            if (choice?.finish_reason) finished = true
+            const delta = choice?.delta?.content
+            if (delta) {
+              emitted = true
+              params.onDelta(delta)
+            }
+          }
+          if (!finished && !params.signal?.aborted) {
+            throw new OpenAI.APIConnectionError({ message: 'Поток API прервался до конца ответа.' })
+          }
+        },
+        { signal: params.signal, retryIf: () => !emitted, ...(token ? { maxAttempts: 1 } : {}) }
+      )
+    } catch (error) {
+      if (token && !params.signal?.aborted) throw cloudError(apiErrorStatus(error))
+      throw error
+    }
   }
 
   async test(): Promise<ProviderTestResult> {

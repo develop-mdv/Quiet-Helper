@@ -1,10 +1,34 @@
 import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
 import { secretStore } from '../secrets'
 import { settingsStore } from '../settingsStore'
-import { apiErrorFromResponse, runApiRequest } from '../apiRequest'
+import { apiErrorFromResponse, runApiRequest, apiErrorStatus } from '../apiRequest'
+import { CLOUD_STT_MODEL } from '@shared/types'
+import { cloudBaseUrl, cloudError, ensureCloudAccess, requireCloudToken } from '../quietCloud'
 
 export async function transcribeCloud(wavBase64: string, language: string): Promise<string> {
-  const { apiConnection, stt } = settingsStore.get()
+  const { provider, apiConnection, stt } = settingsStore.get()
+  if (provider.kind === 'quiet-cloud') {
+    const token = requireCloudToken()
+    await ensureCloudAccess(token)
+    const form = new FormData()
+    form.set('model', CLOUD_STT_MODEL)
+    form.set('file', new Blob([Uint8Array.from(Buffer.from(wavBase64, 'base64'))], { type: 'audio/wav' }), 'speech.wav')
+    if (language && language !== 'auto') form.set('language', language)
+    try {
+      return await runApiRequest(async () => {
+        requireCloudToken(token)
+        const res = await fetch(cloudBaseUrl() + '/audio/transcriptions', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form,
+          redirect: 'error', signal: AbortSignal.timeout(60_000)
+        })
+        if (!res.ok) throw Object.assign(new Error('Quiet Helper Cloud'), { status: res.status })
+        const { text } = (await res.json()) as { text?: string }
+        return text?.trim() ?? ''
+      }, { maxAttempts: 1 })
+    } catch (error) {
+      throw cloudError(apiErrorStatus(error))
+    }
+  }
   const baseUrl = normalizeApiBaseUrl(apiConnection.baseUrl)
   const model = stt.apiModel.trim()
   if (!baseUrl || !model) {
