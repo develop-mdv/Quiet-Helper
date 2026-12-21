@@ -358,9 +358,9 @@ export function OverlayApp(): JSX.Element {
               {history.current + 1}/{total}
             </span>
             <span className="nav-title">
-              {cur?.status === 'streaming' ? '⏳ ' : ''}
               {cur?.title}
             </span>
+            {busy && cur?.text && <span className="nav-streaming" role="status">Отвечаю…</span>}
             {!history.following && total > 0 && <span className="nav-new">● новее</span>}
             <button
               className="icon-btn"

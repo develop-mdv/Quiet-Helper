@@ -24,6 +24,9 @@ async function main() {
   const mainPath = path.resolve('out/main/index.js')
   fs.writeFileSync(bootstrap, "require('electron').app.setPath('userData',process.env.QH_SMOKE_PROFILE);require(process.env.QH_SMOKE_MAIN);")
   const requests = []
+  let releaseTail
+  const tailGate = new Promise(resolve => { releaseTail = resolve })
+  let chatCount = 0
   const token = 'synthetic-ui-token'
   const expiresAt = new Date(Date.now() + 3600000).toISOString()
   const server = createServer(async (req, res) => {
@@ -43,7 +46,18 @@ async function main() {
     if (req.url === '/v1/access') return json(access)
     if (req.url === '/v1/chat/completions') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      chatCount++
       res.write('data: {"choices":[{"delta":{"content":"Проверочный ответ Cloud"}}]}\n\n')
+      // Gate the second part on the real overlay assertion. A buffered
+      // implementation cannot pass by simply waiting for the whole answer.
+      if (chatCount === 1) {
+        await tailGate
+      } else {
+        await once(res, 'close')
+        return
+      }
+      if (res.destroyed) return
+      res.write('data: {"choices":[{"delta":{"content":" — завершён."}}]}\n\n')
       res.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
       return res.end('data: [DONE]\n\n')
     }
@@ -104,10 +118,29 @@ async function main() {
     assert(requests.some(r => r.path === '/v1/access' && r.authorization === 'Bearer ' + token))
     await overlay.getByPlaceholder('Спросить что угодно…').fill('Синтетический вопрос')
     await overlay.getByPlaceholder('Спросить что угодно…').press('Enter')
-    await overlay.getByText('Проверочный ответ Cloud', { exact: true }).waitFor()
+    await overlay.getByText('Проверочный ответ Cloud', { exact: true }).waitFor({ timeout: 15000 })
+    await overlay.getByRole('status').filter({ hasText: 'Отвечаю…' }).waitFor()
+    await overlay.getByRole('button', { name: 'Стоп', exact: true }).waitFor()
+    assert.equal(await overlay.getByText(/завершён\./).count(), 0)
+    await overlay.screenshot({ path: path.join(out, '03-streaming-partial.png'), animations: 'disabled' })
+    releaseTail()
+    await overlay.getByText('Проверочный ответ Cloud — завершён.', { exact: true }).waitFor()
+    await overlay.getByRole('button', { name: 'Стоп', exact: true }).waitFor({ state: 'hidden' })
+    assert.equal(await overlay.getByRole('status').filter({ hasText: 'Отвечаю…' }).count(), 0)
+    await overlay.screenshot({ path: path.join(out, '04-streaming-complete.png'), animations: 'disabled' })
     const chat = requests.find(r => r.path === '/v1/chat/completions')
     assert.equal(chat.authorization, 'Bearer ' + token)
     assert.equal(JSON.parse(chat.body).model, 'quiet-helper-chat')
+    assert.equal(JSON.parse(chat.body).stream, true)
+
+    await overlay.getByPlaceholder('Спросить что угодно…').fill('Отмена синтетического вопроса')
+    await overlay.getByPlaceholder('Спросить что угодно…').press('Enter')
+    await overlay.getByText('Проверочный ответ Cloud', { exact: true }).waitFor({ timeout: 15000 })
+    await overlay.getByRole('button', { name: 'Стоп', exact: true }).click()
+    await overlay.getByRole('button', { name: 'Стоп', exact: true }).waitFor({ state: 'hidden' })
+    assert.equal(await overlay.getByRole('status').filter({ hasText: 'Отвечаю…' }).count(), 0)
+    await overlay.getByText('Проверочный ответ Cloud', { exact: true }).waitFor()
+    assert.equal(chatCount, 2)
     await provider.getByText('OpenAI-совместимый API', { exact: true }).click()
     assert.equal(await provider.locator('#api-base-url').inputValue(), 'http://127.0.0.1:8080/v1')
     assert.equal(await provider.locator('#answer-model').inputValue(), 'own-model')
@@ -117,8 +150,9 @@ async function main() {
     await provider.getByRole('button', { name: 'Удалить доступ с устройства' }).click()
     await settings.getByText('Введите код доступа.', { exact: true }).waitFor()
     assert(!JSON.parse(fs.readFileSync(path.join(profile, 'secrets.json'), 'utf8'))['quiet-cloud.access-token'])
-    console.log('Cloud activation, secure token persistence, real settings/overlay, text routing, and restored own settings passed.')
+    console.log('Cloud activation, secure token persistence, real settings/overlay, first SSE part visible before tail, completed and canceled stream, text routing, and restored own settings passed.')
   } finally {
+    releaseTail()
     if (app) await app.close()
     server.close()
     server.closeAllConnections()
