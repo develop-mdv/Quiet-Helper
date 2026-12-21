@@ -11,6 +11,11 @@ export const IPC = {
   hasSecret: 'secret:has',
   clearSecret: 'secret:clear',
 
+  cloudActivate: 'cloud:activate',
+  cloudAccess: 'cloud:access',
+  cloudForget: 'cloud:forget',
+  cloudChanged: 'cloud:changed',
+
   // LLM
   ask: 'llm:ask',
   cancelAsk: 'llm:cancel',

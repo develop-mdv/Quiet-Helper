@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join, dirname } from 'path'
-import { DEFAULT_SETTINGS, type Settings } from '@shared/types'
+import { CLOUD_CHAT_MODEL, DEFAULT_SETTINGS, type Settings } from '@shared/types'
 
 /**
  * Простое JSON-хранилище настроек в userData.
@@ -25,7 +25,7 @@ class SettingsStore {
         const raw = JSON.parse(readFileSync(this.filePath, 'utf-8')) as Partial<Settings>
         // Removed OAuth entries were placeholders. Keep any separately saved API
         // connection, but reopen setup rather than treating it as authorized.
-        if (raw.provider && raw.provider.kind !== 'apikey' && raw.provider.kind !== 'oauth-chatgpt') {
+        if (raw.provider && raw.provider.kind !== 'apikey' && raw.provider.kind !== 'oauth-chatgpt' && raw.provider.kind !== 'quiet-cloud') {
           raw.provider = { kind: 'apikey', ...(raw.apiConnection ?? DEFAULT_SETTINGS.apiConnection) }
           raw.onboardingComplete = false
         }
@@ -54,6 +54,9 @@ class SettingsStore {
     const apiConnection = saved.apiConnection ?? (saved.provider?.kind === 'apikey'
       ? { baseUrl: saved.provider.baseUrl, model: saved.provider.model }
       : base.apiConnection)
+    const codexConnection = provider.kind === 'oauth-chatgpt'
+      ? { ...provider, source: 'codex-cli' as const }
+      : { ...base.codexConnection, ...(saved.codexConnection ?? {}), kind: 'oauth-chatgpt' as const, source: 'codex-cli' as const }
     const stt = { ...base.stt, ...(saved.stt ?? {}) }
     // A profile that used the removed local engine must deliberately choose
     // a network STT mode before any audio is captured or transmitted.
@@ -70,7 +73,12 @@ class SettingsStore {
       ...base,
       ...saved,
       apiConnection,
-      provider: provider.kind === 'apikey' ? { kind: 'apikey', ...apiConnection } : { ...provider, source: 'codex-cli' },
+      codexConnection,
+      provider: provider.kind === 'apikey'
+        ? { kind: 'apikey', ...apiConnection }
+        : provider.kind === 'quiet-cloud'
+          ? { kind: 'quiet-cloud', model: CLOUD_CHAT_MODEL }
+          : codexConnection,
       hotkeys: { ...base.hotkeys, ...(saved.hotkeys ?? {}) },
       stt: { ...stt, customApiModels: normalizeModels(stt.customApiModels, stt.apiModel) },
       behavior: { ...base.behavior, ...(saved.behavior ?? {}) },

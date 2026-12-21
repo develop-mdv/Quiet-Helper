@@ -66,7 +66,7 @@ class AskService {
 
         if (settings.knowledgeBase.enabled) {
           const query = [question || extractedQuestion, transcript].filter(Boolean).join('\n')
-          const kb = await buildKnowledgeContext(query)
+          const kb = await buildKnowledgeContext(query, settings)
           signal.throwIfAborted()
           if (kb) messages.push({ role: 'system', content: `${KB_INSTRUCTION}\n\n${kb.text}` })
         }

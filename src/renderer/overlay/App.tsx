@@ -155,7 +155,16 @@ export function OverlayApp(): JSX.Element {
     if (!pipeline.current) pipeline.current = new AudioPipeline()
     if (pipeline.current.isRunning()) return
     const settings = await window.api.getSettings()
-    if (settings.stt.mode === 'unconfigured') {
+    if (settings.provider.kind === 'quiet-cloud') {
+      try {
+        const access = await window.api.cloudAccess()
+        if (!access.active) throw new Error(access.message || 'Активируйте Quiet Helper Cloud в настройках.')
+      } catch (error) {
+        dispatch({ t: 'error', id: 'audio', message: error instanceof Error ? error.message : 'Не удалось проверить подписку.' })
+        window.api.openSettings()
+        return
+      }
+    } else if (settings.stt.mode === 'unconfigured') {
       dispatch({ t: 'error', id: 'audio', message: 'Выберите движок распознавания в настройках и сохраните изменения.' })
       window.api.openSettings()
       return
@@ -207,10 +216,19 @@ export function OverlayApp(): JSX.Element {
     void window.api.getClickThrough().then((enabled) => {
       if (!receivedMode) setInteractive(!enabled)
     })
-    void window.api.getSettings().then((s) => setKbEnabled(s.knowledgeBase.enabled))
+    let providerKind: string | undefined
+    void window.api.getSettings().then((s) => {
+      providerKind = s.provider.kind
+      setKbEnabled(s.knowledgeBase.enabled)
+    })
     void window.api.kbList().then((d) => setKbCount(d.length))
     const offKb = window.api.onKbChanged((d) => setKbCount(d.length))
-    const offSettings = window.api.onSettingsChanged((s) => setKbEnabled(s.knowledgeBase.enabled))
+    const offSettings = window.api.onSettingsChanged((s) => {
+      if (providerKind && providerKind !== s.provider.kind) stopListening()
+      providerKind = s.provider.kind
+      setKbEnabled(s.knowledgeBase.enabled)
+    })
+    const offCloud = window.api.onCloudChanged(stopListening)
     const offCmd = window.api.onCommand((cmd) => {
       if (cmd === 'toggle-listening') toggleListening()
       else if (cmd === 'prev-answer') dispatch({ t: 'prev' })
@@ -227,9 +245,10 @@ export function OverlayApp(): JSX.Element {
       offClick()
       offKb()
       offSettings()
+      offCloud()
       offCmd()
     }
-  }, [handleStream, toggleListening, scrollAnswer])
+  }, [handleStream, toggleListening, stopListening, scrollAnswer])
 
   const toggleKb = async (): Promise<void> => {
     const s = await window.api.getSettings()
@@ -339,9 +358,9 @@ export function OverlayApp(): JSX.Element {
               {history.current + 1}/{total}
             </span>
             <span className="nav-title">
-              {cur?.status === 'streaming' ? '⏳ ' : ''}
               {cur?.title}
             </span>
+            {busy && cur?.text && <span className="nav-streaming" role="status">Отвечаю…</span>}
             {!history.following && total > 0 && <span className="nav-new">● новее</span>}
             <button
               className="icon-btn"

@@ -18,6 +18,7 @@ interface EmbChunk {
 interface EmbFile {
   baseUrl: string
   model: string
+  cacheNamespace?: string
   chars: number
   chunks: EmbChunk[]
 }
@@ -55,7 +56,8 @@ function pruneOrphans(validIds: Set<string>): void {
  * векторами. Может выполнить сетевые запросы (индексация новых/изменённых документов).
  */
 export async function getIndexedChunks(config: EmbeddingConfig): Promise<IndexedChunk[]> {
-  const { model, baseUrl } = config
+  const { model, baseUrl, cacheNamespace, managed } = config
+  const canCache = !managed || !!cacheNamespace
   const docs = knowledgeStore.list()
   pruneOrphans(new Set(docs.map((d) => d.id)))
 
@@ -63,14 +65,14 @@ export async function getIndexedChunks(config: EmbeddingConfig): Promise<Indexed
   for (const meta of docs) {
     const p = embPath(meta.id)
     let emb: EmbFile | null = null
-    if (existsSync(p)) {
+    if (canCache && existsSync(p)) {
       try {
         emb = JSON.parse(readFileSync(p, 'utf-8')) as EmbFile
       } catch {
         emb = null
       }
     }
-    if (!emb || emb.baseUrl !== baseUrl || emb.model !== model || emb.chars !== meta.chars) {
+    if (!emb || emb.baseUrl !== baseUrl || emb.model !== model || emb.chars !== meta.chars || emb.cacheNamespace !== cacheNamespace) {
       const text = knowledgeStore.getText(meta.id)
       const chunks = chunkText(text)
       if (chunks.length === 0) continue
@@ -78,10 +80,11 @@ export async function getIndexedChunks(config: EmbeddingConfig): Promise<Indexed
       emb = {
         baseUrl,
         model,
+        cacheNamespace,
         chars: meta.chars,
         chunks: chunks.map((t, i) => ({ text: t, vector: vectors[i] ?? [] }))
       }
-      writeFileSync(p, JSON.stringify(emb), 'utf-8')
+      if (canCache) writeFileSync(p, JSON.stringify(emb), 'utf-8')
     }
     for (const c of emb.chunks) {
       result.push({ docTitle: meta.title, text: c.text, vector: c.vector })

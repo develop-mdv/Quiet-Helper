@@ -2,6 +2,8 @@ import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   DEFAULT_CODEX_MODEL,
+  CLOUD_CHAT_MODEL,
+  type CloudAccessStatus,
   type CodexModel,
   type KnowledgeDocMeta,
   type KnowledgeSearchMode,
@@ -13,10 +15,11 @@ import {
 import { apiKeySecret } from '@shared/apiConnection'
 import '../styles.css'
 
-// Два поддерживаемых способа подключения.
+// Три поддерживаемых способа подключения.
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
   apikey: 'OpenAI-совместимый API',
-  'oauth-chatgpt': 'Подписка ChatGPT (Codex)'
+  'oauth-chatgpt': 'Подписка ChatGPT (Codex)',
+  'quiet-cloud': 'Quiet Helper Cloud'
 }
 
 const EFFORT_LABELS = new Map([
@@ -94,10 +97,101 @@ function SavedModelSelect({ id, value, models, onChange }: SavedModelSelectProps
   )
 }
 
+const LIMIT_LABELS: Record<string, string> = {
+  requestsRemaining: 'Осталось запросов',
+  audioSecondsRemaining: 'Осталось секунд аудио',
+  embeddingTokensRemaining: 'Осталось токенов эмбеддингов',
+  chatTokensRemaining: 'Осталось токенов ответов'
+}
+
+function CloudAccessPanel({ onActivated, onBusyChange }: {
+  onActivated: () => Promise<void>
+  onBusyChange: (busy: boolean) => void
+}): JSX.Element {
+  const [status, setStatus] = useState<CloudAccessStatus | null>(null)
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let alive = true
+    void window.api.cloudAccess().then((access) => { if (alive) setStatus(access) },
+      () => { if (alive) setError('Не удалось проверить доступ.') })
+    return () => { alive = false }
+  }, [])
+
+  const refresh = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try { setStatus(await window.api.cloudAccess()) }
+    catch { setError('Не удалось проверить доступ.') }
+    finally { setBusy(false) }
+  }
+  const activate = async (): Promise<void> => {
+    if (!code.trim() || busy) return
+    setBusy(true)
+    onBusyChange(true)
+    setError('')
+    try {
+      const access = await window.api.cloudActivate(code)
+      setStatus(access)
+      await onActivated()
+    } catch (e) {
+      // The service only returns fixed, non-secret errors.
+      setError(e instanceof Error ? e.message : 'Не удалось активировать код.')
+    } finally { setCode(''); setBusy(false); onBusyChange(false) }
+  }
+  const forget = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try { setStatus(await window.api.cloudForget()) }
+    catch { setError('Не удалось удалить доступ на этом устройстве.') }
+    finally { setBusy(false) }
+  }
+  const limits = Object.entries(status?.limits ?? {})
+  return (
+    <div className="field">
+      <div className="hint">Один код для ответов, изображений, распознавания речи и базы знаний.
+        Модели и подключения настраиваются сервером. Сервис в подготовке к запуску.</div>
+      {status?.active ? (
+        <div className="status ok">✓ Подписка активна
+          {status.expiresAt && <> · До {new Date(status.expiresAt).toLocaleString('ru-RU')}</>}
+        </div>
+      ) : (
+        <div className="hint">{status?.message ?? 'Проверяем статус…'}</div>
+      )}
+      {status?.expiresAt && !status.active && (
+        <div className="hint">Срок доступа: {new Date(status.expiresAt).toLocaleString('ru-RU')}</div>
+      )}
+      {status?.active && limits.map(([key, count]) => (
+        <div className="hint" key={key}>{LIMIT_LABELS[key] ?? key}: {count.toLocaleString('ru-RU')}</div>
+      ))}
+      <label htmlFor="cloud-access-code">{status?.hasToken ? 'Новый код доступа' : 'Код доступа'}</label>
+      <form className="actions model-actions" onSubmit={(event) => {
+        event.preventDefault()
+        void activate()
+      }}>
+        <input id="cloud-access-code" type="password" autoComplete="off" spellCheck={false}
+          placeholder="Введите полученный код" maxLength={512} value={code}
+          onChange={(event) => setCode(event.target.value)} />
+        <button className="btn primary" type="submit" disabled={busy || !code.trim()}>
+          {busy ? 'Подождите…' : 'Активировать'}
+        </button>
+      </form>
+      {status?.hasToken && (
+        <div className="actions">
+          <button className="btn" disabled={busy} onClick={() => void refresh()}>Обновить статус</button>
+          <button className="btn" disabled={busy} onClick={() => void forget()}>Удалить доступ с устройства</button>
+        </div>
+      )}
+      {error && <div className="status err">{error}</div>}
+    </div>
+  )
+}
+
 function SettingsApp(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [apiKey, setApiKey] = useState('')
-  const [previousCodex, setPreviousCodex] = useState<Extract<ProviderConfig, { kind: 'oauth-chatgpt' }> | null>(null)
+  const [activatingCloud, setActivatingCloud] = useState(false)
   const [hasKey, setHasKey] = useState(false)
   const [test, setTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [testing, setTesting] = useState(false)
@@ -166,6 +260,7 @@ function SettingsApp(): JSX.Element {
 
   const provider = settings.provider
   const selectedCodexModel = codexModels.find(({ id }) => id === provider.model)
+  const managed = provider.kind === 'quiet-cloud'
   const patch = (p: Partial<Settings>): void => {
     const next = { ...settings, ...p }
     if (p.provider?.kind === 'apikey') {
@@ -185,15 +280,17 @@ function SettingsApp(): JSX.Element {
   }
 
   const setKind = (kind: ProviderKind): void => {
-    if (provider.kind === kind) return
+    if (activatingCloud || provider.kind === kind) return
     let next: ProviderConfig
     if (kind === 'apikey') {
-      if (provider.kind === 'oauth-chatgpt') setPreviousCodex(provider)
       next = { kind, ...settings.apiConnection }
+    } else if (kind === 'quiet-cloud') {
+      next = { kind, model: CLOUD_CHAT_MODEL }
     } else {
-      next = previousCodex ?? { kind, model: '', source: 'codex-cli' }
+      next = settings.codexConnection
     }
-    setSettings({ ...settings, provider: next })
+    setSettings({ ...settings, provider: next,
+      codexConnection: provider.kind === 'oauth-chatgpt' ? provider : settings.codexConnection })
     setTest(null)
   }
 
@@ -210,9 +307,10 @@ function SettingsApp(): JSX.Element {
   }
 
   const save = async (markOnboarded = false): Promise<void> => {
-    if (!await saveApiKey()) return
+    if (!managed && !await saveApiKey()) return
     await window.api.updateSettings({
       provider: settings.provider,
+      codexConnection: settings.provider.kind === 'oauth-chatgpt' ? settings.provider : settings.codexConnection,
       apiConnection: settings.apiConnection,
       customApiModels: settings.customApiModels,
       hotkeys: settings.hotkeys,
@@ -223,6 +321,21 @@ function SettingsApp(): JSX.Element {
     })
     setSaved(true)
     setTimeout(() => setSaved(false), 1800)
+  }
+
+  const handleCloudActivation = async (): Promise<void> => {
+    const cloudProvider: ProviderConfig = { kind: 'quiet-cloud', model: CLOUD_CHAT_MODEL }
+    // Activating a code is sufficient: no second Save click or manual model selection.
+    await window.api.updateSettings({
+      provider: cloudProvider,
+      codexConnection: settings.codexConnection,
+      apiConnection: settings.apiConnection,
+      customApiModels: settings.customApiModels,
+      stt: settings.stt,
+      knowledgeBase: settings.knowledgeBase,
+      onboardingComplete: true
+    })
+    setSettings((current) => current && ({ ...current, provider: cloudProvider, onboardingComplete: true }))
   }
 
   const runTest = async (): Promise<void> => {
@@ -286,7 +399,7 @@ function SettingsApp(): JSX.Element {
 
       {!settings.onboardingComplete && (
         <div className="warn-box">
-          Настройте OpenAI-совместимый API или войдите через Codex. Нажмите
+          Введите код Quiet Helper Cloud или настройте свой API / Codex. Для собственного подключения нажмите
           «Проверить подключение», затем «Завершить настройку».
         </div>
       )}
@@ -361,7 +474,8 @@ function SettingsApp(): JSX.Element {
           </>
         )}
 
-        <div className="field">
+        {managed && <CloudAccessPanel onActivated={handleCloudActivation} onBusyChange={setActivatingCloud} />}
+        {!managed && <><div className="field">
           <label htmlFor="answer-model">Модель</label>
           {provider.kind === 'apikey' ? (
             <>
@@ -437,13 +551,15 @@ function SettingsApp(): JSX.Element {
             {test.ok ? '✓ ' : '✕ '}
             {test.message}
           </div>
-        )}
+        )}</>}
       </div>
 
       {/* Распознавание речи */}
       <div className="section">
         <h2>Слушание разговора</h2>
-        <div className="field">
+        {managed ? (
+          <div className="hint">Распознавание речи автоматически через Quiet Helper Cloud. Модель не нужно выбирать.</div>
+        ) : <><div className="field">
           <label>Движок распознавания</label>
           <div className="pill-group">
             {(['codex', 'cloud-api'] as const).map((m) => (
@@ -499,6 +615,7 @@ function SettingsApp(): JSX.Element {
             </div>
           </div>
         )}
+        </>}
         <div className="field">
           <label>Язык</label>
           <select
@@ -593,7 +710,9 @@ function SettingsApp(): JSX.Element {
           Искать ответ в базе знаний (если там нет — обычный ответ)
         </label>
 
-        <div className="row model-row">
+        {managed ? (
+          <div className="hint">Гибридный поиск через Quiet Helper Cloud. Модель эмбеддингов настроена сервером.</div>
+        ) : <><div className="row model-row">
           <div className="field">
             <label>Тип поиска</label>
             <select
@@ -631,6 +750,8 @@ function SettingsApp(): JSX.Element {
             )}
           </div>
         )}
+
+        </>}
 
         {docs.length > 0 ? (
           <div className="kb-list">
@@ -750,11 +871,11 @@ function SettingsApp(): JSX.Element {
 
       <div className="actions">
         {saved && <span className="status ok">Сохранено</span>}
-        <button className="btn" onClick={() => void save(false)}>
+        <button className="btn" disabled={activatingCloud} onClick={() => void save(false)}>
           Сохранить
         </button>
         {!settings.onboardingComplete && (
-          <button className="btn primary" onClick={() => void save(true)}>
+          <button className="btn primary" disabled={activatingCloud} onClick={() => void save(true)}>
             Завершить настройку
           </button>
         )}

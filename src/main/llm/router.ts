@@ -1,9 +1,10 @@
-import type { ProviderConfig } from '@shared/types'
+import { CLOUD_CHAT_MODEL, type ProviderConfig } from '@shared/types'
 import { apiKeySecret, normalizeApiBaseUrl } from '@shared/apiConnection'
 import type { LLMProvider } from './provider'
 import { OpenAiCompatProvider } from './openai-compatible'
 import { ChatGptCodexProvider } from './oauth/chatgpt-codex'
 import { secretStore } from '../secrets'
+import { cloudBaseUrl, requireCloudToken } from '../quietCloud'
 
 export class ProviderNotConfiguredError extends Error {}
 
@@ -20,6 +21,10 @@ export function buildProvider(config: ProviderConfig): LLMProvider {
         model: config.model
       })
     }
+    case 'quiet-cloud':
+      return new OpenAiCompatProvider({
+        baseUrl: cloudBaseUrl(), apiKey: requireCloudToken(), model: CLOUD_CHAT_MODEL, managed: true
+      })
     case 'oauth-chatgpt':
       return new ChatGptCodexProvider(config)
     default: {

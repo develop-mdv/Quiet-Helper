@@ -1,9 +1,9 @@
 import { settingsStore } from '../settingsStore'
 import { knowledgeStore } from './store'
 import { chunkText, tokenize } from './chunk'
-import { getEmbeddingConfig, embedOne, cosine, type EmbeddingConfig } from './embeddings'
+import { resolveEmbeddingConfig, embedOne, cosine, type EmbeddingConfig } from './embeddings'
 import { getIndexedChunks } from './semantic'
-import type { KnowledgeDocMeta } from '@shared/types'
+import type { KnowledgeDocMeta, Settings } from '@shared/types'
 
 const INCLUDE_ALL_UNDER = 20000 // символов — маленькую базу подаём целиком
 const RETRIEVE_BUDGET = 16000 // бюджет контекста для найденных кусков
@@ -91,6 +91,8 @@ async function semanticContext(query: string, hybrid: boolean, config: Embedding
   const qvec = await embedOne(query, config)
   if (qvec.length === 0) return null
 
+  if (config.managed && chunks.some((chunk) => chunk.vector.length !== qvec.length))
+    throw new Error('Quiet Helper Cloud: несовместимый индекс эмбеддингов.')
   const sem = chunks.map((c) => cosine(qvec, c.vector))
   const bm = hybrid
     ? bm25Scores(
@@ -121,8 +123,9 @@ async function semanticContext(query: string, hybrid: boolean, config: Embedding
  * - Крупную — ищет по режиму (lexical / semantic / hybrid). Для семантики
  *   нужны URL API и модель эмбеддингов. Без них используется лексический поиск.
  */
-export async function buildKnowledgeContext(query: string): Promise<KnowledgeContext | null> {
-  const kb = settingsStore.get().knowledgeBase
+export async function buildKnowledgeContext(query: string, settings: Settings = settingsStore.get()): Promise<KnowledgeContext | null> {
+  const kb = settings.knowledgeBase
+  const searchMode = settings.provider.kind === 'quiet-cloud' ? 'hybrid' : kb.searchMode
   if (!kb.enabled || knowledgeStore.isEmpty()) return null
   const docs = knowledgeStore.getDocs().filter((d) => d.text.trim())
   if (docs.length === 0) return null
@@ -138,11 +141,10 @@ export async function buildKnowledgeContext(query: string): Promise<KnowledgeCon
   // Без текстового запроса (например, вопрос только с картинки) искать нечего.
   if (!query.trim()) return null
 
-  const config = kb.searchMode === 'lexical' ? null : getEmbeddingConfig()
-  if (!config) return lexicalContext(docs, query)
-
   try {
-    return await semanticContext(query, kb.searchMode === 'hybrid', config)
+    const config = searchMode === 'lexical' ? null : await resolveEmbeddingConfig(settings)
+    if (!config) return lexicalContext(docs, query)
+    return await semanticContext(query, searchMode === 'hybrid', config)
   } catch (err) {
     console.error('[kb] семантический поиск не удался, фолбэк на лексический:', err)
     return lexicalContext(docs, query)

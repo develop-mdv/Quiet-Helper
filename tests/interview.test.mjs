@@ -17,7 +17,12 @@ const loader = registerHooks({
     if (specifier === 'electron') {
       return next('data:text/javascript,' + encodeURIComponent(
         `export const app = { getPath: () => ${JSON.stringify(profile)} };
-        export const safeStorage = { isEncryptionAvailable: () => false };`
+        export const safeStorage = {
+          isEncryptionAvailable: () => Boolean(globalThis.__testSecureStorage),
+          getSelectedStorageBackend: () => 'gnome_libsecret',
+          encryptString: (value) => Buffer.from([...value].reverse().join('')),
+          decryptString: (value) => [...value.toString()].reverse().join('')
+        };`
       ), context)
     }
     if (specifier === 'os' && context.parentURL?.endsWith('/chatgpt-codex.ts')) {
@@ -407,5 +412,120 @@ test('removed local STT requires explicit selection and does not send audio to t
     assert.equal(settingsStore.get().stt.mode, 'cloud-api')
   } finally {
     settingsStore.update(snapshot)
+  }
+})
+
+
+test('managed cloud is code-only, routes vision/text/STT/embeddings, preserves user settings, and fails closed', async () => {
+  const { activateCloud, getCloudAccess, forgetCloud } = await import('../src/main/quietCloud.ts')
+  const { transcribe } = await import('../src/main/stt/index.ts')
+  const { resolveEmbeddingConfig } = await import('../src/main/knowledge/embeddings.ts')
+  const { buildProvider } = await import('../src/main/llm/router.ts')
+  const original = settingsStore.get()
+  const originalKey = secretStore.get(apiKeySecret(original.apiConnection.baseUrl))
+  const captured = []
+  const token = 'fixture-subscription-token'
+  const expiresAt = new Date(Date.now() + 3600000).toISOString()
+  let active = true
+  let version = 'embedding-space-v1'
+  const cloud = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const raw = Buffer.concat(chunks).toString()
+    captured.push({ url: req.url, auth: req.headers.authorization, raw })
+    const json = (body, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    const access = { active, expiresAt, limits: { requestsRemaining: 10, audioSecondsRemaining: 60 }, embeddingIndexVersion: version }
+    if (req.url === '/v1/activate') {
+      if (JSON.parse(raw).code !== 'fixture-code') return json({}, 400)
+      return json({ token, ...access })
+    }
+    if (req.headers.authorization !== 'Bearer ' + token) return json({}, 401)
+    if (req.url === '/v1/access') return json(access)
+    if (!active) return json({}, 402)
+    if (req.url === '/v1/audio/transcriptions') return json({ text: 'Тест аудио' })
+    if (req.url === '/v1/embeddings') return json({ data: [{ index: 0, embedding: [1, 0] }] })
+    if (req.url === '/v1/chat/completions') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('data: {"choices":[{"delta":{"content":"Тест Cloud"}}]}\n\n')
+      res.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+      return res.end('data: [DONE]\n\n')
+    }
+    return json({}, 404)
+  })
+  cloud.listen(0, '127.0.0.1')
+  await once(cloud, 'listening')
+  process.env.QH_CLOUD_MOCK_URL = 'http://127.0.0.1:' + cloud.address().port + '/v1'
+  try {
+    forgetCloud()
+    const savedCodex = { kind: 'oauth-chatgpt', source: 'codex-cli', model: 'codex-fixture', reasoningEffort: 'high' }
+    settingsStore.update({ provider: savedCodex, stt: { ...original.stt, mode: 'unconfigured' },
+      knowledgeBase: { ...original.knowledgeBase, searchMode: 'lexical', enabled: false } })
+    settingsStore.update({ provider: { kind: 'quiet-cloud', model: 'untrusted-model' } })
+    assert.equal(settingsStore.get().provider.model, 'quiet-helper-chat')
+    assert.equal((await getCloudAccess()).hasToken, false)
+    assert.throws(() => buildProvider(settingsStore.get().provider), /код доступа/)
+    await assert.rejects(transcribe('AA=='), /код доступа/)
+    assert.equal(captured.length, 0)
+    await assert.rejects(activateCloud('fixture-code'), /Безопасное хранилище/)
+    assert.equal(captured.length, 0)
+    globalThis.__testSecureStorage = true
+    await assert.rejects(activateCloud('invalid'), /код неверен/)
+    const activated = await activateCloud('fixture-code')
+    assert.equal(activated.active, true)
+    assert.equal(activated.token, undefined)
+    assert.equal(activated.limits.audioSecondsRemaining, 60)
+    const secretJson = readFileSync(join(profile, 'secrets.json'), 'utf8')
+    assert(!secretJson.includes('fixture-code') && !secretJson.includes(token))
+    assert(!JSON.parse(secretJson)['quiet-cloud.access-token'].startsWith('plain:'))
+    assert(!readFileSync(join(profile, 'settings.json'), 'utf8').includes(token))
+    settingsStore.init()
+    secretStore.init()
+    assert.equal(settingsStore.get().provider.kind, 'quiet-cloud')
+    assert.deepEqual(settingsStore.get().codexConnection, savedCodex)
+    assert.deepEqual(settingsStore.get().apiConnection, original.apiConnection)
+    assert.equal((await getCloudAccess()).active, true)
+    const events = []
+    askService.startInterview()
+    await askService.ask({ prompt: 'Синтетический вопрос', images: [{ dataUrl: 'data:image/png;base64,AA==' }] }, (e) => events.push(e))
+    assert(events.some((e) => e.type === 'delta' && e.text === 'Тест Cloud'))
+    const chat = captured.filter((x) => x.url === '/v1/chat/completions').at(-1)
+    assert.equal(chat.auth, 'Bearer ' + token)
+    assert.equal(JSON.parse(chat.raw).model, 'quiet-helper-chat')
+    assert(chat.raw.includes('data:image/png;base64,AA=='))
+    assert.equal(await transcribe('AA=='), 'Тест аудио')
+    const audio = captured.find((x) => x.url === '/v1/audio/transcriptions')
+    assert(audio.raw.includes('quiet-helper-stt'))
+    assert.equal(audio.auth, 'Bearer ' + token)
+    const config = await resolveEmbeddingConfig(settingsStore.get())
+    assert.equal(config.cacheNamespace, 'quiet-cloud:embedding-space-v1')
+    assert.deepEqual(await embedOne('Синтетический текст', config), [1, 0])
+    const embedding = captured.find((x) => x.url === '/v1/embeddings')
+    assert.equal(JSON.parse(embedding.raw).model, 'quiet-helper-embedding')
+    assert.equal(embedding.auth, 'Bearer ' + token)
+    version = 'embedding-space-v2'
+    assert.equal((await resolveEmbeddingConfig(settingsStore.get())).cacheNamespace, 'quiet-cloud:embedding-space-v2')
+    active = false
+    assert.equal((await getCloudAccess()).active, false)
+    const before = captured.length
+    await assert.rejects(transcribe('AA=='), /исчерпан/)
+    assert.equal(captured.length, before)
+    forgetCloud()
+    assert.equal((await getCloudAccess()).hasToken, false)
+    settingsStore.update({ provider: settingsStore.get().codexConnection })
+    assert.equal(settingsStore.get().provider.model, savedCodex.model)
+    assert.equal(settingsStore.get().stt.mode, 'unconfigured')
+    assert.equal(settingsStore.get().knowledgeBase.searchMode, 'lexical')
+    settingsStore.update({ provider: { kind: 'apikey', ...original.apiConnection } })
+    assert.equal(secretStore.get(apiKeySecret(original.apiConnection.baseUrl)), originalKey)
+  } finally {
+    forgetCloud()
+    delete globalThis.__testSecureStorage
+    delete process.env.QH_CLOUD_MOCK_URL
+    settingsStore.update(original)
+    cloud.close()
+    cloud.closeAllConnections()
   }
 })

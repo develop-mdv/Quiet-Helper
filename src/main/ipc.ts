@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import { IPC } from '@shared/ipc'
 import { settingsStore } from './settingsStore'
 import { secretStore } from './secrets'
+import { activateCloud, getCloudAccess, forgetCloud, CLOUD_TOKEN_KEY } from './quietCloud'
 import { askService } from './askService'
 import { windows } from './windows'
 import { captureScreen, captureRegion, downscaleDataUrl, type Rect } from './capture'
@@ -24,10 +25,21 @@ import type {
 } from '@shared/types'
 
 export function registerIpc(): void {
+  let routeEpoch = 0
+  let listening = false
+  let activationPending = false
+  const stopPreviousRoute = (): void => {
+    routeEpoch++
+    listening = false
+    askService.cancelAll()
+    transcriptBuffer.clear()
+  }
   // ---- Настройки ----
   ipcMain.handle(IPC.getSettings, () => settingsStore.get())
   ipcMain.handle(IPC.updateSettings, (_e, patch: Partial<Settings>) => {
+    const previous = settingsStore.get()
     const updated = settingsStore.update(patch)
+    if (previous.provider.kind !== updated.provider.kind) stopPreviousRoute()
     if (patch.behavior?.overlayOpacity !== undefined && windows.overlay) {
       windows.overlay.setOpacity(updated.behavior.overlayOpacity)
     }
@@ -37,13 +49,35 @@ export function registerIpc(): void {
 
   // ---- Секреты ----
   ipcMain.handle(IPC.setSecret, (_e, key: string, value: string) => {
+    if (key === CLOUD_TOKEN_KEY) throw new Error('Используйте активацию Quiet Helper Cloud.')
     secretStore.set(key, value)
     return true
   })
   ipcMain.handle(IPC.hasSecret, (_e, key: string) => secretStore.has(key))
   ipcMain.handle(IPC.clearSecret, (_e, key: string) => {
+    if (key === CLOUD_TOKEN_KEY) throw new Error('Используйте выход из Quiet Helper Cloud.')
     secretStore.clear(key)
     return true
+  })
+
+  // ---- Подписка ----
+  ipcMain.handle(IPC.cloudActivate, async (_e, code: string) => {
+    if (activationPending) throw new Error('Активация уже выполняется.')
+    activationPending = true
+    try {
+      const result = await activateCloud(code)
+      stopPreviousRoute()
+      windows.broadcast(IPC.cloudChanged, undefined)
+      return result
+    } finally { activationPending = false }
+  })
+  ipcMain.handle(IPC.cloudAccess, () => getCloudAccess())
+  ipcMain.handle(IPC.cloudForget, () => {
+    if (activationPending) throw new Error('Дождитесь окончания активации.')
+    const result = forgetCloud()
+    stopPreviousRoute()
+    windows.broadcast(IPC.cloudChanged, undefined)
+    return result
   })
 
   // ---- LLM ----
@@ -120,9 +154,9 @@ export function registerIpc(): void {
     } satisfies StreamEvent)
   }
 
-  const answerTranscript = async (seg: TranscriptSegment, interviewId: string): Promise<void> => {
+  const answerTranscript = async (seg: TranscriptSegment, interviewId: string, epoch: number): Promise<void> => {
     const behavior = settingsStore.get().behavior
-    if (interviewId !== interviewStore.currentId || !behavior.autoAnswerQuestions) return
+    if (epoch !== routeEpoch || interviewId !== interviewStore.currentId || !behavior.autoAnswerQuestions) return
 
     // Опциональный LLM-фильтр: точно ли это вопрос ко мне.
     if (behavior.classifyQuestions) {
@@ -133,16 +167,16 @@ export function registerIpc(): void {
         // Классификатор недоступен — не теряем вопрос, отвечаем.
       }
     }
-    if (interviewId !== interviewStore.currentId) return
+    if (epoch !== routeEpoch || interviewId !== interviewStore.currentId) return
     windows.showOverlay()
     const emit = (ev: StreamEvent): void => windows.sendToOverlay(IPC.onStream, ev)
     await askService.ask({ prompt: seg.text, includeTranscript: true }, emit)
   }
 
-  const processAudioSegment = async (payload: AudioPayload, interviewId: string): Promise<void> => {
-    if (interviewId !== interviewStore.currentId) return
+  const processAudioSegment = async (payload: AudioPayload, interviewId: string, epoch: number): Promise<void> => {
+    if (epoch !== routeEpoch || interviewId !== interviewStore.currentId) return
     const text = await transcribe(payload.wav)
-    if (!text || interviewId !== interviewStore.currentId) return
+    if (!text || epoch !== routeEpoch || interviewId !== interviewStore.currentId) return
     const seg: TranscriptSegment = {
       id: randomUUID(),
       source: payload.source,
@@ -156,7 +190,7 @@ export function registerIpc(): void {
 
     if (seg.isQuestion && settingsStore.get().behavior.autoAnswerQuestions) {
       // Ответы идут строго по одному. Ошибка одной задачи не ломает очередь.
-      answerQueue = answerQueue.then(() => answerTranscript(seg, interviewId)).catch(emitAudioError)
+      answerQueue = answerQueue.then(() => answerTranscript(seg, interviewId, epoch)).catch(emitAudioError)
     }
   }
 
@@ -164,15 +198,18 @@ export function registerIpc(): void {
     // VAD микрофона и системного звука может завершить два сегмента одновременно.
     // Последовательная очередь сохраняет порядок и не создаёт всплеск API-вызовов.
     const interviewId = interviewStore.currentId
+    const epoch = routeEpoch
+    if (!listening) return
     transcriptionQueue = transcriptionQueue
-      .then(() => processAudioSegment(payload, interviewId))
+      .then(() => processAudioSegment(payload, interviewId, epoch))
       .catch((error) => {
         if (interviewId === interviewStore.currentId) emitAudioError(error)
       })
   })
 
-  ipcMain.on(IPC.listeningState, (_e, listening: boolean) => {
-    windows.broadcast(IPC.listeningState, listening)
+  ipcMain.on(IPC.listeningState, (_e, state: boolean) => {
+    listening = state
+    windows.broadcast(IPC.listeningState, state)
   })
 
   // ---- База знаний ----
