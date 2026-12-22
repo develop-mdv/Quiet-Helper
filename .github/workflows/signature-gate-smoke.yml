@@ -54,7 +54,7 @@ jobs:
         run: |
           Remove-Item Env:CSC_LINK,Env:CSC_KEY_PASSWORD,Env:WIN_CSC_LINK,Env:WIN_CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           $PSNativeCommandUseErrorActionPreference = $false
-          $output = & npx electron-builder --win --dir --publish never -c.forceCodeSigning=true 2>&1 | Out-String
+          $output = & npx electron-builder --win --dir --publish never --config electron-builder.release.yml 2>&1 | Out-String
           $result = $LASTEXITCODE
           Write-Host $output
           if ($result -eq 0 -or $output -notmatch 'App is not signed and "forceCodeSigning" is set to true') {

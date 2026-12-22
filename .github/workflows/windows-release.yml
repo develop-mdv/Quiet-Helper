@@ -70,7 +70,7 @@ jobs:
         run: |
           npm run build
           if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
-          npx electron-builder --win --publish never -c.forceCodeSigning=true
+          npx electron-builder --win --publish never --config electron-builder.release.yml
           if ($LASTEXITCODE -ne 0) { throw 'Trusted signing or packaging failed.' }
       - name: Verify the embedded signatures and hash the exact release file
         shell: pwsh

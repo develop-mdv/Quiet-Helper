@@ -1,0 +1,3 @@
+# Extends the ordinary developer configuration; public tag builds must sign.
+extends: ./electron-builder.yml
+forceCodeSigning: true
