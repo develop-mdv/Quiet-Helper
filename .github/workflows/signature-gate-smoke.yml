@@ -60,3 +60,5 @@ jobs:
           if ($result -eq 0 -or $output -notmatch 'App is not signed and "forceCodeSigning" is set to true') {
             throw 'The builder did not fail for the expected missing-signature reason.'
           }
+          Write-Host 'PASS: locked electron-builder refused an unsigned build.'
+          exit 0
