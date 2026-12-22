@@ -1,0 +1,62 @@
+name: Signature gate smoke
+on:
+  push:
+    branches: ['chore/windows-release-signing-gate']
+permissions:
+  contents: read
+jobs:
+  verify-unsigned-rejection:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Inspect published installers without executing
+        shell: pwsh
+        run: |
+          $fixtures = @(
+            @{ tag = 'v0.2.0'; name = 'Quiet-Helper-Setup-0.2.0-x64.exe'; sha = '923da183f72344d0d2d6e64f5e7e50725266d64e2a0fde1fa0f069584d775315' },
+            @{ tag = 'v0.3.0-beta.1'; name = 'Quiet-Helper-Setup-0.3.0-beta.1-x64.exe'; sha = '875121867d2dd3351a30e745622c3e1ca3979c37631cf3a5778a735cdf795541' }
+          )
+          foreach ($fixture in $fixtures) {
+            $path = Join-Path $env:RUNNER_TEMP $fixture.name
+            Invoke-WebRequest "https://github.com/develop-mdv/Quiet-Helper/releases/download/$($fixture.tag)/$($fixture.name)" -OutFile $path
+            $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sha -ne $fixture.sha) { throw 'Published asset changed.' }
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            Write-Host "$($fixture.tag) SHA256=$sha Authenticode=$($sig.Status)"
+            if ($sig.Status -ne 'NotSigned') { throw 'Unexpected signature status.' }
+            $rejected = $false
+            try {
+              ./scripts/verify-windows-signature.ps1 -Paths @($path) -ExpectedSubject 'CN=Expected-Publisher'
+            } catch {
+              if ($_.Exception.Message -notmatch 'no valid embedded Authenticode signature') { throw }
+              $rejected = $true
+            }
+            if (-not $rejected) { throw 'Unsigned installer passed the release gate.' }
+          }
+          $rejected = $false
+          try { ./scripts/verify-windows-signature.ps1 -Paths @($path) -ExpectedSubject ' ' }
+          catch { if ($_.Exception.Message -notmatch 'exact verified certificate subject') { throw }; $rejected = $true }
+          if (-not $rejected) { throw 'Empty publisher passed the gate.' }
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm exec -- install-electron
+      - name: No signing credentials must make electron-builder fail
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          Remove-Item Env:CSC_LINK,Env:CSC_KEY_PASSWORD,Env:WIN_CSC_LINK,Env:WIN_CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          $PSNativeCommandUseErrorActionPreference = $false
+          $output = & npx electron-builder --win --dir --publish never -c.forceCodeSigning=true 2>&1 | Out-String
+          $result = $LASTEXITCODE
+          Write-Host $output
+          if ($result -eq 0 -or $output -notmatch 'App is not signed and "forceCodeSigning" is set to true') {
+            throw 'The builder did not fail for the expected missing-signature reason.'
+          }

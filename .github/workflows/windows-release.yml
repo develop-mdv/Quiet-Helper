@@ -12,6 +12,8 @@ permissions:
 
 jobs:
   build:
+    # Developer artifacts intentionally remain unsigned and cannot feed the release job.
+    if: github.event_name != 'push'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -27,31 +29,99 @@ jobs:
       - run: npm run dist
       - uses: actions/upload-artifact@v7
         with:
-          name: Quiet-Helper-Windows-x64
+          name: Quiet-Helper-Windows-x64-developer
           path: dist/Quiet-Helper-Setup-*-x64.exe
+          if-no-files-found: error
+
+  signed-build:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: windows-release-signing
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Require exact tagged package and publisher identity
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          WINDOWS_SIGNING_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_SIGNING_PUBLISHER_SUBJECT }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PUBLISHER_SUBJECT)) {
+            throw 'Release blocked: configure the trusted code-signing publisher.'
+          }
+          node -e "const p=require('./package.json'),l=require('./package-lock.json');if('v'+p.version!==process.env.RELEASE_TAG || p.version!==l.version || p.version!==l.packages[''].version)process.exit(1)"
+          if ($LASTEXITCODE -ne 0) { throw 'Tag and package/lock versions differ.' }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Actual CA/HSM signing integration must be configured before this can pass.
+      # Do not place CA credentials in the repository. Missing signing is a hard failure.
+      - name: Build signed installer
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+          npx electron-builder --win --publish never -c.forceCodeSigning=true
+          if ($LASTEXITCODE -ne 0) { throw 'Trusted signing or packaging failed.' }
+      - name: Verify the embedded signatures and hash the exact release file
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          WINDOWS_SIGNING_PUBLISHER_SUBJECT: ${{ vars.WINDOWS_SIGNING_PUBLISHER_SUBJECT }}
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $installer = "dist/Quiet-Helper-Setup-${version}-x64.exe"
+          ./scripts/verify-windows-signature.ps1 -Paths @($installer, 'dist/win-unpacked/Quiet Helper.exe') -ExpectedSubject $env:WINDOWS_SIGNING_PUBLISHER_SUBJECT
+          $digest = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $filename = Split-Path -Leaf $installer
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), "$digest  $filename`n", [Text.UTF8Encoding]::new($false))
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Quiet-Helper-Windows-x64-signed
+          path: |
+            dist/Quiet-Helper-Setup-*-x64.exe
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: signed-build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: Quiet-Helper-Windows-x64
+          name: Quiet-Helper-Windows-x64-signed
           path: release
-      - name: Create draft release
+      - name: Create signed draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          installer="release/Quiet-Helper-Setup-${RELEASE_TAG#v}-x64.exe"
-          test -f "$installer"
+          set -euo pipefail
+          installer="Quiet-Helper-Setup-${RELEASE_TAG#v}-x64.exe"
+          cd release
+          test -s "$installer"
+          test "$(wc -l < SHA256SUMS.txt)" -eq 1
+          sha256sum --check SHA256SUMS.txt
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            exit 0
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
           fi
-          gh release create "$RELEASE_TAG" "$installer" --verify-tag --draft --generate-notes
+          options=(--verify-tag --draft --generate-notes)
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            options+=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" "$installer" SHA256SUMS.txt "${options[@]}"
