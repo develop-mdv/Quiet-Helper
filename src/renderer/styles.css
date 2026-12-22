@@ -710,3 +710,17 @@ body {
   .guide-card { padding: 11px 12px; }
   .guide-card .btn { padding: 5px 8px; font-size: 12px; }
 }
+
+/* One-time, non-interactive mouse pass-through hint. Remains readable while
+   the actual native window forwards all mouse events to underlying apps. */
+.click-through-hint {
+  position: relative; margin: 8px 10px 0; padding: 10px 12px;
+  border: 1px solid #6b8ee7; border-radius: 9px;
+  background: #192333; color: #e6ecfa;
+  font-size: 13px; line-height: 1.4; pointer-events: none;
+  flex: 0 0 auto;
+}
+.click-through-hint strong { color: #b7caff; font-size: 14px; }
+.click-through-hint p { margin: 4px 0; }
+.click-through-hint kbd { font-family: var(--mono); color: #f5f7ff; background: #313e5a; border-radius: 4px; padding: 2px 4px; overflow-wrap: anywhere; }
+.click-through-hint small { color: #c1ccdf; display: block; font-size: 11px; }

@@ -105,6 +105,14 @@ export function OverlayApp(): JSX.Element {
   const [transcript, setTranscript] = useState<TranscriptSegment[]>([])
   const [listening, setListening] = useState(false)
   const [interactive, setInteractive] = useState(true)
+  const [clickShortcut, setClickShortcut] = useState('')
+  const [showClickHint, setShowClickHint] = useState(false)
+  const shortcutLabel = clickShortcut.replace(/ControlOrCommand|CommandOrControl|Control|Ctrl/g, 'Ctrl')
+  useEffect(() => {
+    if (!showClickHint) return
+    const timer = window.setTimeout(() => setShowClickHint(false), 12000)
+    return () => window.clearTimeout(timer)
+  }, [showClickHint])
   const [input, setInput] = useState('')
   const [kbEnabled, setKbEnabled] = useState(false)
   const [kbCount, setKbCount] = useState(0)
@@ -215,13 +223,16 @@ export function OverlayApp(): JSX.Element {
     const offClick = window.api.onSetClickThrough((enabled) => {
       receivedMode = true
       setInteractive(!enabled)
+      if (!enabled) setShowClickHint(false)
     })
+    const offClickHint = window.api.onClickThroughHint(() => setShowClickHint(true))
     void window.api.getClickThrough().then((enabled) => {
       if (!receivedMode) setInteractive(!enabled)
     })
     let providerKind: string | undefined
     void window.api.getSettings().then((s) => {
       providerKind = s.provider.kind
+      setClickShortcut(s.hotkeys.toggleClickThrough)
       setKbEnabled(s.knowledgeBase.enabled)
     })
     void window.api.kbList().then((d) => setKbCount(d.length))
@@ -229,6 +240,7 @@ export function OverlayApp(): JSX.Element {
     const offSettings = window.api.onSettingsChanged((s) => {
       if (providerKind && providerKind !== s.provider.kind) stopListening()
       providerKind = s.provider.kind
+      setClickShortcut(s.hotkeys.toggleClickThrough)
       setKbEnabled(s.knowledgeBase.enabled)
     })
     const offCloud = window.api.onCloudChanged(stopListening)
@@ -246,6 +258,7 @@ export function OverlayApp(): JSX.Element {
       offInterview()
       offTranscript()
       offClick()
+      offClickHint()
       offKb()
       offSettings()
       offCloud()
@@ -308,6 +321,8 @@ export function OverlayApp(): JSX.Element {
       text: <p>После согласованного учебного диалога нажмите «💬 По разговору», чтобы попросить модель ответить с учётом распознанного текста. Во время ответа кнопка «Стоп» отменяет генерацию и сохраняет уже показанный текст.</p> },
     { eyebrow: 'Рабочее окно · история', title: 'Вернитесь к предыдущим ответам', target: '[data-guide="history-button"]',
       text: <p>«История» открывает предыдущие собеседования и сохранённые вопросы и ответы. В рабочем окне стрелки переключают ответы, когда они появились.</p> },
+    { eyebrow: 'Рабочее окно · управление мышью', title: 'Как вернуть управление окном', target: '[data-guide="click-through"]',
+      text: <><p>👆 включает сквозной режим: щелчки идут в приложение под этим окном. Само окно остаётся на экране, яркость не меняется.</p><p>{shortcutLabel ? <>Нажмите <kbd>{shortcutLabel}</kbd>, чтобы снова нажимать кнопки, печатать и перетаскивать окно. Та же комбинация переключает обратно.</> : 'Горячая клавиша не назначена. Назначьте её в настройках.'} Если комбинация не сработала, используйте меню Quiet Helper в трее → «Вернуть управление мышью».</p></> },
     { eyebrow: 'Готово · самостоятельная практика', title: 'Готовы потренироваться', target: '[data-guide="overlay-settings"]',
       text: <p>Кнопка настроек вернёт к выбору модели и сохранённым параметрам. Настройте подключение, затем задайте собственный учебный вопрос. Для повторного просмотра есть кнопка «?».</p> }
   ]
@@ -323,6 +338,7 @@ export function OverlayApp(): JSX.Element {
           </span>
           <button
             className="icon-btn"
+            data-guide="click-through"
             title={interactive ? 'Сделать сквозным (не перехватывать мышь)' : 'Сделать активным'}
             onClick={() => window.api.setClickThrough(interactive)}
           >
@@ -366,6 +382,15 @@ export function OverlayApp(): JSX.Element {
             ✕
           </button>
         </div>
+
+        {!interactive && showClickHint && (
+          <aside className="click-through-hint" role="status">
+            <strong>Сквозной режим включён</strong>
+            <p>Мышь теперь управляет приложением под этим окном.</p>
+            {shortcutLabel && <p>Нажмите <kbd>{shortcutLabel}</kbd>, чтобы снова перемещать окно и нажимать его кнопки.</p>}
+            <small>{shortcutLabel ? 'Если клавиши не сработали: ' : ''}значок Quiet Helper в трее → «Вернуть управление мышью».</small>
+          </aside>
+        )}
 
         {!showHistory && total > 0 && (
           <div className="answer-nav">
@@ -461,7 +486,7 @@ export function OverlayApp(): JSX.Element {
         <div className="overlay-input" data-guide="ask-input">
           <textarea
             value={input}
-            placeholder={interactive ? 'Спросить что угодно…' : 'Ctrl+Shift+C, чтобы печатать'}
+            placeholder={interactive ? 'Спросить что угодно…' : shortcutLabel ? `${shortcutLabel}, чтобы печатать` : 'Верните управление через трей'}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {

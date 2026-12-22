@@ -125,9 +125,16 @@ class WindowManager {
   }
 
   setClickThrough(enabled: boolean): void {
+    const firstEnable = enabled && !this.clickThrough
     this.clickThrough = enabled
     if (this.overlay && !this.overlay.isDestroyed()) setClickThrough(this.overlay, enabled)
     this.sendToOverlay(IPC.setClickThrough, enabled)
+    // Only consume the hint when the user actually enters the mode while the overlay is visible.
+    if (firstEnable && this.overlay?.isVisible() && !this.overlay.webContents.isLoading() &&
+        !settingsStore.get().clickThroughHintSeen) {
+      this.sendToOverlay(IPC.onClickThroughHint, undefined)
+      settingsStore.update({ clickThroughHintSeen: true })
+    }
   }
 
   isClickThrough(): boolean {

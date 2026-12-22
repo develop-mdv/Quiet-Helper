@@ -97,6 +97,7 @@ export interface Settings {
     embeddingModel: string
     customEmbeddingModels: string[]
   }
+  clickThroughHintSeen: boolean
   welcomeGuideStatus: WelcomeGuideStatus
   onboardingComplete: boolean
 }
@@ -151,6 +152,7 @@ export const DEFAULT_SETTINGS: Settings = {
     embeddingModel: '',
     customEmbeddingModels: []
   },
+  clickThroughHintSeen: false,
   welcomeGuideStatus: 'pending',
   onboardingComplete: false
 }
