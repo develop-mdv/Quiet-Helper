@@ -57,16 +57,44 @@ async function main() {
     await shot(settings, '03-listening')
     await dialog.getByRole('button', { name: 'Назад' }).click()
     await dialog.getByRole('heading', { name: 'Выберите способ подключения' }).waitFor()
-    for (let i = 0; i < 5; i++) await dialog.getByRole('button', { name: 'Далее' }).click()
+    await dialog.getByRole('button', { name: 'Далее' }).click()
+    await dialog.getByRole('button', { name: 'Далее' }).click()
+    await dialog.getByRole('heading', { name: 'Выберите, что слушать' }).waitFor()
+    await shot(settings, '06-audio-sources')
+    for (let i = 0; i < 4; i++) await dialog.getByRole('button', { name: 'Далее' }).click()
     await dialog.getByRole('button', { name: 'Посмотреть оверлей' }).click()
     const od = overlay.getByRole('dialog')
     await od.getByRole('heading', { name: 'Попробуйте учебный вопрос' }).waitFor()
     await od.getByRole('button', {name:'Показать пример ответа'}).click()
     await od.getByRole('status').getByText(/LEFT JOIN сохраняет/).waitFor()
     await shot(overlay, '04-local-demo')
-    await od.getByRole('button', { name: 'Далее' }).click()
-    await shot(overlay, '05-screen')
-    for (let i = 0; i < 2; i++) await od.getByRole('button', {name:'Далее'}).click()
+    // Actual narrow overlay, every spotlight must contain the real control and not
+    // be covered by the guide card. No real capture or audio actions.
+    await overlay.evaluate(() => window.api.resizeOverlay(360, 420))
+    await overlay.waitForFunction(() => window.innerWidth <= 365 && window.innerHeight <= 425)
+    const verifySpotlight = async (target) => {
+      await overlay.waitForFunction(selector => {
+        const get = s => document.querySelector(s)?.getBoundingClientRect()
+        const t = get(selector), h = get('.guide-spotlight'), c = get('.guide-card')
+        if (!t || !h || !c) return false
+        const contains = h.left <= t.left + 1 && h.top <= t.top + 1 && h.right >= t.right - 1 && h.bottom >= t.bottom - 1
+        const overlap = c.left < h.right && c.right > h.left && c.top < h.bottom && c.bottom > h.top
+        return contains && !overlap
+      }, target)
+    }
+    const step = async (name, target, screenshot) => {
+      await od.getByRole('button', {name:'Далее'}).click()
+      await od.getByRole('heading',{name}).waitFor()
+      await verifySpotlight('[data-guide="'+target+'"]')
+      if (screenshot) await shot(overlay,screenshot)
+    }
+    await step('Наушники: начать и остановить слушание','listen-toggle','07-headphones')
+    assert.equal(await overlay.getByTitle('Слушать разговор',{exact:true}).innerText(), '🎧')
+    await step('Сделайте снимок экрана','capture-screen','08-screen')
+    await step('Снимите только нужную область','capture-region','09-region')
+    await step('Задайте вопрос по разговору','ask-transcript','10-conversation')
+    await step('Вернитесь к предыдущим ответам','history-button')
+    await step('Готовы потренироваться','overlay-settings')
     await od.getByRole('button',{name:'Готово'}).click()
     await od.waitFor({state:'hidden'})
     assert.equal(await overlay.evaluate(() => window.api.getInterviewHistory().then(x=>x.current.turns.length)), 0)

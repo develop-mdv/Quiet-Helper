@@ -298,10 +298,16 @@ export function OverlayApp(): JSX.Element {
   const steps: GuideStep[] = [
     { eyebrow: 'Рабочее окно · ввод', title: 'Попробуйте учебный вопрос', target: '[data-guide="ask-input"]',
       text: <p>Введите вопрос и нажмите Enter, чтобы отправить его выбранной модели. Ниже можно попробовать готовый ответ без подключения.</p>, demo: true },
-    { eyebrow: 'Рабочее окно · задачи', title: 'Разбирайте учебные задания', target: '[data-guide="screen-tools"]',
-      text: <p>«Экран» и «Область» отправляют снимки выбранной модели. Используйте только свои учебные материалы и проверяйте, что на снимке нет чужих данных или секретов.</p> },
-    { eyebrow: 'Рабочее окно · разговор', title: 'Учебный диалог и история', target: '[data-guide="audio-history"]',
-      text: <p>Слушание запускается только по вашему нажатию. Для учебного диалога требуется настроенный STT и согласие участников. В «Истории» доступны предыдущие вопросы и ответы.</p> },
+    { eyebrow: 'Рабочее окно · слушание', title: 'Наушники: начать и остановить слушание', target: '[data-guide="listen-toggle"]',
+      text: <><p>После выхода из тура нажмите 🎧, чтобы начать слушание. В ⚙ «Слушание разговора» можно включить или выключить свой микрофон и звук звонка отдельно, затем сохранить настройки.</p><p>Когда слушание включено, 🎧 сменится на ⏹. Нажмите ещё раз, чтобы остановить. Аудиофрагменты отправляются выбранному сервису распознавания. Только с согласия участников.</p></> },
+    { eyebrow: 'Рабочее окно · экран', title: 'Сделайте снимок экрана', target: '[data-guide="capture-screen"]',
+      text: <p>Откройте своё учебное задание. После тура нажмите «📷 Экран»: приложение сделает снимок экрана и сразу отправит его выбранной модели. Для этого нужна модель с поддержкой изображений. Уберите личные данные до нажатия.</p> },
+    { eyebrow: 'Рабочее окно · область', title: 'Снимите только нужную область', target: '[data-guide="capture-region"]',
+      text: <p>Нажмите «◱ Область», затем мышью выделите прямоугольник вокруг своего задания. После выделения снимок отправится модели. Esc отменяет выбор. Руководство не делает снимков.</p> },
+    { eyebrow: 'Рабочее окно · разговор', title: 'Задайте вопрос по разговору', target: '[data-guide="ask-transcript"]',
+      text: <p>После согласованного учебного диалога нажмите «💬 По разговору», чтобы попросить модель ответить с учётом распознанного текста. Во время ответа кнопка «Стоп» отменяет генерацию и сохраняет уже показанный текст.</p> },
+    { eyebrow: 'Рабочее окно · история', title: 'Вернитесь к предыдущим ответам', target: '[data-guide="history-button"]',
+      text: <p>«История» открывает предыдущие собеседования и сохранённые вопросы и ответы. В рабочем окне стрелки переключают ответы, когда они появились.</p> },
     { eyebrow: 'Готово · самостоятельная практика', title: 'Готовы потренироваться', target: '[data-guide="overlay-settings"]',
       text: <p>Кнопка настроек вернёт к выбору модели и сохранённым параметрам. Настройте подключение, затем задайте собственный учебный вопрос. Для повторного просмотра есть кнопка «?».</p> }
   ]
@@ -310,7 +316,7 @@ export function OverlayApp(): JSX.Element {
     <>
     <div className="overlay">
       <div className="overlay-card">
-        <div className="overlay-header" data-guide="audio-history">
+        <div className="overlay-header">
           <span className={`dot ${busy ? 'busy' : listening ? 'live' : ''}`} />
           <span className="title">
             Quiet Helper{listening ? ` · слушаю (${questions} воп.)` : ''}
@@ -324,6 +330,7 @@ export function OverlayApp(): JSX.Element {
           </button>
           <button
             className="icon-btn"
+            data-guide="listen-toggle"
             title={listening ? 'Остановить слушание' : 'Слушать разговор'}
             onClick={toggleListening}
           >
@@ -341,6 +348,7 @@ export function OverlayApp(): JSX.Element {
           )}
           <button
             className="icon-btn"
+            data-guide="history-button"
             title="История собеседований"
             aria-pressed={showHistory}
             onClick={() => {
@@ -433,14 +441,14 @@ export function OverlayApp(): JSX.Element {
           </div>
         )}
 
-        <div className="toolbar" data-guide="screen-tools">
-          <button className="btn" onClick={captureScreen}>
+        <div className="toolbar">
+          <button data-guide="capture-screen" className="btn" onClick={captureScreen}>
             📷 Экран
           </button>
-          <button className="btn" onClick={() => window.api.beginRegionSelection()}>
+          <button data-guide="capture-region" className="btn" onClick={() => window.api.beginRegionSelection()}>
             ◱ Область
           </button>
-          <button className="btn" onClick={() => window.api.ask({ includeTranscript: true })}>
+          <button data-guide="ask-transcript" className="btn" onClick={() => window.api.ask({ includeTranscript: true })}>
             💬 По разговору
           </button>
           {busy && cur && (

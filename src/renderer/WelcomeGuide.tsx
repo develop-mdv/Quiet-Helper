@@ -90,12 +90,16 @@ export function WelcomeGuide({ steps, contentSelector, onFinish, onDismiss, firs
   }
 
   // Bottom-oriented targets (the real input and toolbar of the overlay) need the card above them.
-  const atTop = !!highlight && highlight.top > window.innerHeight * .56
+  const atTop = !!highlight && highlight.top > window.innerHeight - highlight.top - highlight.height
+  const space = highlight && (atTop ? highlight.top : window.innerHeight - highlight.top - highlight.height)
+  // Narrow overlay: leave enough room for the highlighted button itself.
+  const compact = contentSelector === '.overlay'
+  const cardStyle = compact && space !== null ? { maxHeight: Math.max(50, Math.min(420, space - 30)) } : undefined
   return (
     <div className={`guide-layer ${highlight ? 'has-spotlight' : 'guide-centered'} ${atTop ? 'guide-top' : ''}`}
       onKeyDown={keydown}>
       {highlight && <div className="guide-spotlight" style={highlight} aria-hidden="true" />}
-      <div className="guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title" ref={card}>
+      <div className="guide-card" role="dialog" aria-modal="true" aria-labelledby="guide-title" ref={card} style={cardStyle}>
         <div className="guide-header">
           <div className="guide-eyebrow"><span className="guide-mark" aria-hidden="true"><i /></span>{step.eyebrow}</div>
           <button type="button" className="btn ghost guide-close" aria-label="Закрыть руководство"
