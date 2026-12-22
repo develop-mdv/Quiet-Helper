@@ -44,6 +44,8 @@ export const IPC = {
   setClickThrough: 'overlay:setClickThrough',
   getClickThrough: 'overlay:getClickThrough',
   openSettings: 'window:openSettings',
+  openOverlayGuide: 'window:openOverlayGuide',
+  onOpenOverlayGuide: 'overlay:openGuide',
   quitApp: 'app:quit',
 
   // Хоткеи -> команды в рендерер

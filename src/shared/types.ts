@@ -63,6 +63,8 @@ export interface KnowledgeDocMeta {
   source: 'text' | 'file'
 }
 
+export type WelcomeGuideStatus = 'pending' | 'dismissed' | 'complete'
+
 export interface Settings {
   provider: ProviderConfig
   apiConnection: ApiConnection
@@ -95,6 +97,7 @@ export interface Settings {
     embeddingModel: string
     customEmbeddingModels: string[]
   }
+  welcomeGuideStatus: WelcomeGuideStatus
   onboardingComplete: boolean
 }
 
@@ -148,6 +151,7 @@ export const DEFAULT_SETTINGS: Settings = {
     embeddingModel: '',
     customEmbeddingModels: []
   },
+  welcomeGuideStatus: 'pending',
   onboardingComplete: false
 }
 

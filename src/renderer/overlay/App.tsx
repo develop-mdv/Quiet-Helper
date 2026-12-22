@@ -2,6 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { StreamEvent, TranscriptSegment, InterviewTurn } from '@shared/types'
 import { Markdown } from './Markdown'
 import { InterviewHistory } from './InterviewHistory'
+import { WelcomeGuide, type GuideStep } from '../WelcomeGuide'
 import { AudioPipeline, type AudioSource } from './audio'
 
 interface AnswerEntry {
@@ -108,6 +109,8 @@ export function OverlayApp(): JSX.Element {
   const [kbEnabled, setKbEnabled] = useState(false)
   const [kbCount, setKbCount] = useState(0)
   const [showHistory, setShowHistory] = useState(false)
+  const [guide, setGuide] = useState(false)
+  useEffect(() => window.api.onOpenOverlayGuide(() => setGuide(true)), [])
 
   const scrollRef = useRef<HTMLDivElement>(null)
   const followAnswer = useRef(true)
@@ -292,11 +295,22 @@ export function OverlayApp(): JSX.Element {
   }
 
   const questions = transcript.filter((s) => s.isQuestion).length
+  const steps: GuideStep[] = [
+    { eyebrow: 'Рабочее окно · ввод', title: 'Попробуйте учебный вопрос', target: '[data-guide="ask-input"]',
+      text: <p>Введите вопрос и нажмите Enter, чтобы отправить его выбранной модели. Ниже можно попробовать готовый ответ без подключения.</p>, demo: true },
+    { eyebrow: 'Рабочее окно · задачи', title: 'Разбирайте учебные задания', target: '[data-guide="screen-tools"]',
+      text: <p>«Экран» и «Область» отправляют снимки выбранной модели. Используйте только свои учебные материалы и проверяйте, что на снимке нет чужих данных или секретов.</p> },
+    { eyebrow: 'Рабочее окно · разговор', title: 'Учебный диалог и история', target: '[data-guide="audio-history"]',
+      text: <p>Слушание запускается только по вашему нажатию. Для учебного диалога требуется настроенный STT и согласие участников. В «Истории» доступны предыдущие вопросы и ответы.</p> },
+    { eyebrow: 'Готово · самостоятельная практика', title: 'Готовы потренироваться', target: '[data-guide="overlay-settings"]',
+      text: <p>Кнопка настроек вернёт к выбору модели и сохранённым параметрам. Настройте подключение, затем задайте собственный учебный вопрос. Для повторного просмотра есть кнопка «?».</p> }
+  ]
 
   return (
+    <>
     <div className="overlay">
       <div className="overlay-card">
-        <div className="overlay-header">
+        <div className="overlay-header" data-guide="audio-history">
           <span className={`dot ${busy ? 'busy' : listening ? 'live' : ''}`} />
           <span className="title">
             Quiet Helper{listening ? ` · слушаю (${questions} воп.)` : ''}
@@ -336,7 +350,8 @@ export function OverlayApp(): JSX.Element {
           >
             История
           </button>
-          <button className="icon-btn" title="Настройки" onClick={() => window.api.openSettings()}>
+          <button className="icon-btn" title="Руководство" aria-label="Руководство" onClick={() => setGuide(true)}>?</button>
+          <button data-guide="overlay-settings" className="icon-btn" title="Настройки" onClick={() => window.api.openSettings()}>
             ⚙
           </button>
           <button className="icon-btn" title="Скрыть" onClick={() => window.api.hideOverlay()}>
@@ -418,7 +433,7 @@ export function OverlayApp(): JSX.Element {
           </div>
         )}
 
-        <div className="toolbar">
+        <div className="toolbar" data-guide="screen-tools">
           <button className="btn" onClick={captureScreen}>
             📷 Экран
           </button>
@@ -435,7 +450,7 @@ export function OverlayApp(): JSX.Element {
           )}
         </div>
 
-        <div className="overlay-input">
+        <div className="overlay-input" data-guide="ask-input">
           <textarea
             value={input}
             placeholder={interactive ? 'Спросить что угодно…' : 'Ctrl+Shift+C, чтобы печатать'}
@@ -456,5 +471,8 @@ export function OverlayApp(): JSX.Element {
         <div className="resize-grip" onMouseDown={startResize} title="Потяните, чтобы изменить размер" />
       </div>
     </div>
+    {guide && <WelcomeGuide steps={steps} contentSelector=".overlay"
+      onFinish={() => setGuide(false)} onDismiss={() => setGuide(false)} />}
+    </>
   )
 }

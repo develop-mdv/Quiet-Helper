@@ -65,6 +65,8 @@ const api = {
   onSetClickThrough: (cb: (enabled: boolean) => void): (() => void) =>
     subscribe(IPC.setClickThrough, cb),
   openSettings: (): void => ipcRenderer.send(IPC.openSettings),
+  openOverlayGuide: (): void => ipcRenderer.send(IPC.openOverlayGuide),
+  onOpenOverlayGuide: (cb: () => void): (() => void) => subscribe(IPC.onOpenOverlayGuide, cb),
   quitApp: (): void => ipcRenderer.send(IPC.quitApp),
 
   // Команды по хоткеям

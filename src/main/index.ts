@@ -83,7 +83,7 @@ if (!gotLock) {
     watchHotkeys()
 
     // Если онбординг не пройден — сразу открываем настройки.
-    if (!settingsStore.get().onboardingComplete) {
+    if (!settingsStore.get().onboardingComplete || settingsStore.get().welcomeGuideStatus === 'pending') {
       windows.createSettings()
     }
 

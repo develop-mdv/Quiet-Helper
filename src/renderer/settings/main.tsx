@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   DEFAULT_CODEX_MODEL,
@@ -13,6 +13,8 @@ import {
   type SttMode
 } from '@shared/types'
 import { apiKeySecret } from '@shared/apiConnection'
+import { WelcomeGuide, type GuideStep } from '../WelcomeGuide'
+import { guideExitStatus } from '@shared/welcomeGuide'
 import '../styles.css'
 
 // Три поддерживаемых способа подключения.
@@ -190,6 +192,8 @@ function CloudAccessPanel({ onActivated, onBusyChange }: {
 
 function SettingsApp(): JSX.Element {
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [guide, setGuide] = useState<'auto' | 'manual' | null>(null)
+  const guideInitialized = useRef(false)
   const [apiKey, setApiKey] = useState('')
   const [activatingCloud, setActivatingCloud] = useState(false)
   const [hasKey, setHasKey] = useState(false)
@@ -214,6 +218,10 @@ function SettingsApp(): JSX.Element {
         s.customApiModels = [...s.customApiModels, model]
       }
       setSettings(s)
+      if (!guideInitialized.current) {
+        guideInitialized.current = true
+        if (s.welcomeGuideStatus === 'pending') setGuide('auto')
+      }
       setDocs(await window.api.kbList())
     })()
     return window.api.onKbChanged(setDocs)
@@ -389,13 +397,58 @@ function SettingsApp(): JSX.Element {
   }
 
   const kbTotalChars = docs.reduce((n, d) => n + d.chars, 0)
+  const closeGuide = (completed: boolean, dontShowAgain: boolean): void => {
+    const status = guideExitStatus(completed, dontShowAgain)
+    setGuide(null)
+    if (status) {
+      setSettings(current => current && ({ ...current, welcomeGuideStatus: status }))
+      void window.api.updateSettings({ welcomeGuideStatus: status })
+    }
+    if (completed) window.api.openOverlayGuide()
+  }
+  const steps: GuideStep[] = [
+    { eyebrow: 'Знакомство с Quiet Helper', title: 'Добро пожаловать!', text: <>
+      <p>Подготовьтесь к техническим собеседованиям: задавайте учебные вопросы, разбирайте задачи и вспоминайте материал.</p>
+      <p>За несколько шагов покажем, где выбрать модель, настроить функции и попробовать учебный пример. Руководство не отправляет запросы, не записывает звук и не делает скриншоты.</p>
+    </> },
+    { eyebrow: 'Настройка · модель', title: 'Выберите способ подключения', target: '[data-guide="provider"]', text: <>
+      <ul><li><b>OpenAI-совместимый API:</b> собственный URL, ключ при необходимости и модель.</li>
+      <li><b>Codex:</b> личная подписка ChatGPT, нужен Codex CLI и вход. Неофициальное подключение может перестать работать.</li>
+      <li><b>Quiet Helper Cloud:</b> только закрытое тестирование по выданному коду, покупка недоступна.</li></ul>
+      <p>Выйдите из руководства, чтобы выбрать вариант. Проверка подключения запускается только по вашему нажатию.</p>
+    </> },
+    { eyebrow: 'Настройка · аудио', title: 'Слушание только с согласия', target: '[data-guide="listening"]', text: <>
+      <p>Выберите движок, язык и источники звука. Для учебного диалога начните с собственного микрофона.</p>
+      <p>Аудио отправляется выбранному сервису при явном включении слушания. Не записывайте других без согласия.</p>
+    </> },
+    { eyebrow: 'Настройка · ответы', title: 'Настройте стиль ответа', target: '[data-guide="behavior"]', text: <>
+      <p>Вы можете изменить системный промпт и непрозрачность окна. Автоматические ответы и умный фильтр работают после включения слушания.</p>
+      <p>Для самостоятельной тренировки удобно отключить автоматические ответы.</p>
+    </> },
+    { eyebrow: 'Настройка · материалы', title: 'Ваши конспекты и заметки', target: '[data-guide="knowledge"]', text: <>
+      <p>Добавьте собственные учебные материалы текстом или файлом TXT, MD, PDF. Используйте лексический поиск без модели эмбеддингов либо настройте совместимый API.</p>
+      <p>Перед использованием внешнего ИИ проверьте, какие данные вы готовы передать.</p>
+    </> },
+    { eyebrow: 'Настройка · управление', title: 'Запомните нужные клавиши', target: '[data-guide="hotkeys"]', text: <>
+      <p>Показать или убрать рабочее окно: <kbd>{settings.hotkeys.toggleOverlay}</kbd></p>
+      <p>Предыдущий и следующий ответ: <kbd>{settings.hotkeys.prevAnswer}</kbd> / <kbd>{settings.hotkeys.nextAnswer}</kbd>.</p>
+      <p>Все комбинации можно изменить и сохранить в настройках.</p>
+    </> },
+    { eyebrow: 'Первый запуск', title: 'Теперь познакомимся с рабочим окном', target: '[data-guide="save"]', text: <>
+      <p>Чтобы выполнить настоящий запрос после экскурсии, настройте подключение и сохраните его. Руководство не завершает настройку провайдера вместо вас.</p>
+      <p>Сейчас откроем учебный тур по кнопкам рабочего окна без отправки данных.</p>
+    </> }
+  ]
 
   return (
+    <>
     <div className="settings">
       <h1>Quiet Helper — настройки</h1>
       <div className="sub">
         Приватный помощник со стелс-оверлеем. Невидим при демонстрации экрана (Zoom/Teams/OBS).
       </div>
+
+      <div className="guide-help-row"><button type="button" className="btn" onClick={() => setGuide('manual')}>? Руководство по приложению</button></div>
 
       {!settings.onboardingComplete && (
         <div className="warn-box">
@@ -405,7 +458,7 @@ function SettingsApp(): JSX.Element {
       )}
 
       {/* Провайдер */}
-      <div className="section">
+      <div className="section" data-guide="provider">
         <h2>Модель и доступ</h2>
         <div className="field">
           <label>Провайдер</label>
@@ -555,7 +608,7 @@ function SettingsApp(): JSX.Element {
       </div>
 
       {/* Распознавание речи */}
-      <div className="section">
+      <div className="section" data-guide="listening">
         <h2>Слушание разговора</h2>
         {managed ? (
           <div className="hint">Распознавание речи автоматически через Quiet Helper Cloud. Модель не нужно выбирать.</div>
@@ -650,7 +703,7 @@ function SettingsApp(): JSX.Element {
       </div>
 
       {/* Поведение */}
-      <div className="section">
+      <div className="section" data-guide="behavior">
         <h2>Поведение</h2>
         <label className="check">
           <input
@@ -699,7 +752,7 @@ function SettingsApp(): JSX.Element {
       </div>
 
       {/* База знаний */}
-      <div className="section">
+      <div className="section" data-guide="knowledge">
         <h2>База знаний (ответы по вашим материалам)</h2>
         <label className="check">
           <input
@@ -826,7 +879,7 @@ function SettingsApp(): JSX.Element {
       </div>
 
       {/* Хоткеи */}
-      <div className="section">
+      <div className="section" data-guide="hotkeys">
         <h2>Горячие клавиши</h2>
         {(
           [
@@ -869,7 +922,7 @@ function SettingsApp(): JSX.Element {
         </div>
       </div>
 
-      <div className="actions">
+      <div className="actions" data-guide="save">
         {saved && <span className="status ok">Сохранено</span>}
         <button className="btn" disabled={activatingCloud} onClick={() => void save(false)}>
           Сохранить
@@ -881,6 +934,10 @@ function SettingsApp(): JSX.Element {
         )}
       </div>
     </div>
+    {guide && <WelcomeGuide steps={steps} contentSelector=".settings" firstRun={guide === 'auto'}
+      finalLabel="Посмотреть оверлей" onFinish={() => closeGuide(true, false)}
+      onDismiss={dontShow => closeGuide(false, dontShow)} />}
+    </>
   )
 }
 
