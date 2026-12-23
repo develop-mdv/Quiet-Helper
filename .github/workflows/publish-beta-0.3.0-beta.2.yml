@@ -1,0 +1,86 @@
+name: Publish v0.3.0-beta.2
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-notes/v0.3.0-beta.2.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-v0.3.0-beta.2
+  cancel-in-progress: false
+
+jobs:
+  verify-and-build:
+    if: github.repository == 'develop-mdv/Quiet-Helper' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: node -e "if(require('./package.json').version !== '0.3.0-beta.2' || require('./package-lock.json').version !== '0.3.0-beta.2') process.exit(1)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm exec -- install-electron
+      - run: npm install --prefix capture-deps --no-audit --no-fund playwright-core@1.66.0
+      - run: node tests/welcome-guide-smoke.cjs
+      - run: node tests/cloud-desktop-smoke.cjs
+      - run: npm run dist
+      - name: Record actual Windows signature status
+        shell: pwsh
+        run: Get-AuthenticodeSignature dist/Quiet-Helper-Setup-0.3.0-beta.2-x64.exe | Select-Object Status, StatusMessage | Format-List
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v0.3.0-beta.2-verified-installer
+          path: dist/Quiet-Helper-Setup-0.3.0-beta.2-x64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v0.3.0-beta.2-smoke
+          path: |
+            cloud-smoke-artifacts/*.png
+            welcome-guide-artifacts/*.png
+          if-no-files-found: error
+
+  publish:
+    needs: verify-and-build
+    if: github.repository == 'develop-mdv/Quiet-Helper' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: v0.3.0-beta.2-verified-installer
+          path: release
+      - name: Publish exact verified prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag=v0.3.0-beta.2
+          installer=Quiet-Helper-Setup-0.3.0-beta.2-x64.exe
+          test -s "release/$installer"
+          (cd release && sha256sum "$installer" > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          existing="$(git ls-remote --tags "https://github.com/$GH_REPO.git" "refs/tags/$tag")"
+          test -z "$existing"
+          gh release create "$tag" "release/$installer" release/SHA256SUMS.txt --target "$TARGET_SHA" --title "Quiet Helper v0.3.0-beta.2" --notes-file .github/release-notes/v0.3.0-beta.2.md --prerelease --latest=false
