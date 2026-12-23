@@ -275,6 +275,6 @@ resources/       # иконки
 
 Нашли ошибку, есть предложение по учебным сценариям или хотите участвовать в разработке? Используйте [GitHub Issues](https://github.com/develop-mdv/Quiet-Helper/issues) и [Pull Requests](https://github.com/develop-mdv/Quiet-Helper/pulls). Перед отправкой удалите API-ключи, токены и личные данные из логов и снимков.
 
-В метаданных `package.json` указана лицензия MIT. Отдельного файла `LICENSE` в репозитории пока нет.
+Исходный код настольного клиента распространяется по [лицензии MIT](LICENSE).
 
 **Официальный сайт:** [quiet-helper.ru](https://quiet-helper.ru/).
