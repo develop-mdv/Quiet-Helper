@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
 import { join, dirname } from 'path'
+import { migrateWelcomeGuideStatus } from '@shared/welcomeGuide'
 import { CLOUD_CHAT_MODEL, DEFAULT_SETTINGS, type Settings } from '@shared/types'
 
 /**
@@ -23,6 +24,7 @@ class SettingsStore {
     try {
       if (existsSync(this.filePath)) {
         const raw = JSON.parse(readFileSync(this.filePath, 'utf-8')) as Partial<Settings>
+        raw.welcomeGuideStatus = migrateWelcomeGuideStatus(raw.welcomeGuideStatus, true)
         // Removed OAuth entries were placeholders. Keep any separately saved API
         // connection, but reopen setup rather than treating it as authorized.
         if (raw.provider && raw.provider.kind !== 'apikey' && raw.provider.kind !== 'oauth-chatgpt' && raw.provider.kind !== 'quiet-cloud') {

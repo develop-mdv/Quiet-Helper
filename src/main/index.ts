@@ -28,6 +28,7 @@ function createTray(): void {
     { label: 'Скриншот экрана → вопрос', click: () => void commands.captureScreenAndAsk() },
     { label: 'Выделить область → вопрос', click: () => commands.captureRegion() },
     { type: 'separator' },
+    { label: 'Вернуть управление мышью', click: () => windows.setClickThrough(false) },
     { label: 'Настройки…', click: () => windows.createSettings() },
     { type: 'separator' },
     { label: 'Выход', click: () => app.quit() }
@@ -83,7 +84,7 @@ if (!gotLock) {
     watchHotkeys()
 
     // Если онбординг не пройден — сразу открываем настройки.
-    if (!settingsStore.get().onboardingComplete) {
+    if (!settingsStore.get().onboardingComplete || settingsStore.get().welcomeGuideStatus === 'pending') {
       windows.createSettings()
     }
 

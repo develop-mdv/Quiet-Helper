@@ -139,6 +139,7 @@ export function registerIpc(): void {
   ipcMain.on(IPC.setClickThrough, (_e, enabled: boolean) => windows.setClickThrough(enabled))
   ipcMain.handle(IPC.getClickThrough, () => windows.isClickThrough())
   ipcMain.on(IPC.openSettings, () => windows.createSettings())
+  ipcMain.on(IPC.openOverlayGuide, () => windows.openOverlayGuide())
   ipcMain.on(IPC.quitApp, () => app.quit())
 
   // ---- Аудио-сегмент из рендерера: транскрибируем и раздаём как транскрипт ----

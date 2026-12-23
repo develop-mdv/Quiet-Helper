@@ -658,3 +658,69 @@ body {
   border-radius: 4px;
   font-family: var(--mono);
 }
+
+/* Welcome walkthrough: local-only overlay with clipped real-control spotlight. */
+.guide-layer {
+  position: fixed; inset: 0; z-index: 9999; display: flex;
+  align-items: flex-end; justify-content: center; padding: 14px;
+  isolation: isolate; -webkit-app-region: no-drag;
+}
+.guide-layer.guide-centered { align-items: center; background: rgba(6, 9, 17, .81); }
+.guide-layer.guide-top { align-items: flex-start; }
+.guide-spotlight {
+  position: absolute; border: 2px solid #7d9fff; border-radius: 12px;
+  box-shadow: 0 0 0 9999px rgba(6, 9, 17, .81), 0 0 24px rgba(79,125,255,.25);
+  pointer-events: none; z-index: -1;
+}
+.guide-card {
+  width: min(100%, 520px); max-height: min(94vh, 550px); overflow: auto;
+  background: #19202f; border: 1px solid rgba(126,157,255,.45);
+  box-shadow: 0 18px 50px #080c18a8; border-radius: 15px; padding: 16px 19px;
+  color: var(--text); font-family: var(--sans); font-size: 13px;
+}
+.has-spotlight .guide-card { max-height: min(62vh, 420px); }
+.guide-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.guide-eyebrow { display: flex; gap: 8px; align-items: center; color: #b6c8ff; font-weight: 650; letter-spacing: .3px; }
+.guide-mark { width: 26px; height: 26px; border-radius: 8px; background: #2864e8; display: grid; place-items: center; flex-shrink: 0; }
+.guide-mark i { width: 17px; height: 11px; border-radius: 50%; background: #f5f7ff; position: relative; }
+.guide-mark i::after { content: ''; width: 6px; height: 6px; background: #111827; border-radius: 50%; position: absolute; top: 2.5px; left: 5.5px; }
+.guide-close { font-size: 19px; line-height: 1; padding: 3px 8px; }
+.guide-progress { background: #323c51; border-radius: 6px; height: 4px; overflow: hidden; margin-top: 12px; }
+.guide-progress span { height: 100%; background: #7d9fff; display: block; border-radius: inherit; }
+.guide-step-num { color: #a7b5cf; font-size: 11px; margin: 8px 0 6px; }
+.guide-card h2 { font-size: clamp(16px, 3.8vw, 22px); line-height: 1.24; margin: 0 0 7px; color: #f5f7ff; outline: none; }
+.guide-copy { color: #d3dae9; line-height: 1.5; }
+.guide-copy p { margin: 5px 0; }
+.guide-copy ul { padding-left: 18px; margin: 8px 0; }
+.guide-copy li { margin-bottom: 4px; }
+.guide-copy kbd { font-family: var(--mono); color: #bfd0ff; font-size: 11px; overflow-wrap: anywhere; }
+.guide-check { color: #aeb9cd; display: flex; gap: 8px; align-items: center; font-size: 12px; margin-top: 12px; }
+.guide-check input { accent-color: var(--accent); }
+.guide-actions { display: flex; justify-content: space-between; gap: 5px; align-items: center; margin-top: 13px; flex-wrap: wrap; }
+.guide-actions > div { display: flex; gap: 6px; margin-left: auto; }
+.guide-card button:focus-visible, .guide-card input:focus-visible { outline: 2px solid #a9c1ff; outline-offset: 3px; }
+.guide-demo { padding: 10px 12px; background: #111723; border: 1px solid #344360; border-radius: 9px; margin-top: 9px; }
+.guide-demo-label { color: #94acef; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; }
+.guide-demo-question { margin: 7px 0; font-weight: 600; }
+.guide-demo-answer { color: #dce5f7; line-height: 1.4; }
+.guide-demo small { color: #a7b5cf; display: block; margin-top: 7px; line-height: 1.4; }
+.guide-help-row { margin-bottom: 16px; }
+@media (max-width: 380px) {
+  .guide-layer { padding: 8px; }
+  .guide-card { padding: 11px 12px; }
+  .guide-card .btn { padding: 5px 8px; font-size: 12px; }
+}
+
+/* One-time, non-interactive mouse pass-through hint. Remains readable while
+   the actual native window forwards all mouse events to underlying apps. */
+.click-through-hint {
+  position: relative; margin: 8px 10px 0; padding: 10px 12px;
+  border: 1px solid #6b8ee7; border-radius: 9px;
+  background: #192333; color: #e6ecfa;
+  font-size: 13px; line-height: 1.4; pointer-events: none;
+  flex: 0 0 auto;
+}
+.click-through-hint strong { color: #b7caff; font-size: 14px; }
+.click-through-hint p { margin: 4px 0; }
+.click-through-hint kbd { font-family: var(--mono); color: #f5f7ff; background: #313e5a; border-radius: 4px; padding: 2px 4px; overflow-wrap: anywhere; }
+.click-through-hint small { color: #c1ccdf; display: block; font-size: 11px; }

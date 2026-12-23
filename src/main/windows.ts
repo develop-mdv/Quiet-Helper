@@ -97,6 +97,20 @@ class WindowManager {
     reassertStealth(win)
   }
 
+  /** Only called by an explicit help action. The tutorial does not capture anything. */
+  openOverlayGuide(): void {
+    const win = this.createOverlay()
+    const open = (): void => {
+      if (win.isDestroyed()) return
+      this.setClickThrough(false)
+      this.showOverlay()
+      win.focus()
+      win.webContents.send(IPC.onOpenOverlayGuide)
+    }
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', open)
+    else open()
+  }
+
   moveOverlay(dx: number, dy: number): void {
     const win = this.overlay
     if (!win || win.isDestroyed()) return
@@ -111,9 +125,16 @@ class WindowManager {
   }
 
   setClickThrough(enabled: boolean): void {
+    const firstEnable = enabled && !this.clickThrough
     this.clickThrough = enabled
     if (this.overlay && !this.overlay.isDestroyed()) setClickThrough(this.overlay, enabled)
     this.sendToOverlay(IPC.setClickThrough, enabled)
+    // Only consume the hint when the user actually enters the mode while the overlay is visible.
+    if (firstEnable && this.overlay?.isVisible() && !this.overlay.webContents.isLoading() &&
+        !settingsStore.get().clickThroughHintSeen) {
+      this.sendToOverlay(IPC.onClickThroughHint, undefined)
+      settingsStore.update({ clickThroughHintSeen: true })
+    }
   }
 
   isClickThrough(): boolean {
